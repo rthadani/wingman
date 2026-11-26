@@ -72,27 +72,37 @@
           parts)))
 
 (defn- validate-create-session
-  [params attachments]
+  [params attachments story-banks]
   (let [company (some-> (get params "company") str str/trim)]
     (cond
       (str/blank? company)
       {:error "company is required"}
 
       (not (uploads/within-limits? attachments))
-      {:error "upload limits exceeded (max 10 files, 256 KB each, 1 MB total)"}
+      {:error "attachment limits exceeded (max 10 files, 256 KB each, 1 MB total)"}
 
       (not (every? uploads/allowed-upload? attachments))
-      {:error "only .md files are allowed"}
+      {:error "only .md files are allowed for attachments"}
 
       (not (every? uploads/valid-utf8? attachments))
-      {:error "files must be valid UTF-8 without NUL bytes"}
+      {:error "attachment files must be valid UTF-8 without NUL bytes"}
+
+      (not (uploads/within-limits? story-banks))
+      {:error "story bank limits exceeded (max 10 files, 256 KB each, 1 MB total)"}
+
+      (not (every? uploads/allowed-upload? story-banks))
+      {:error "only .md files are allowed for story banks"}
+
+      (not (every? uploads/valid-utf8? story-banks))
+      {:error "story bank files must be valid UTF-8 without NUL bytes"}
 
       :else
       {:ok {:company company
             :role (get params "role")
             :topic (get params "topic")
             :notes (get params "notes")
-            :attachments attachments}})))
+            :attachments attachments
+            :story-banks story-banks}})))
 
 (defn devices-handler [_req]
   (let [inputs (into [{:name "default" :description "Default microphone"}]
@@ -105,12 +115,13 @@
 (defn session-create-handler* [{:keys [wingman.frontend/sys] :as req}]
   (let [params (:params req)
         attachments (normalize-attachments (get params "attachments"))
-        validation (validate-create-session params attachments)
+        story-banks (normalize-attachments (get params "story-banks"))
+        validation (validate-create-session params attachments story-banks)
         mic-device (some-> (get params "mic-device") str str/trim not-empty)
         interviewer-sink (some-> (get params "interviewer-sink") str str/trim not-empty)]
     (if-let [err (:error validation)]
       {:status 400 :body err}
-      (let [{:keys [company role topic notes attachments]} (:ok validation)
+      (let [{:keys [company role topic notes attachments story-banks]} (:ok validation)
             sessions-dir (get-in sys [:config :sessions-dir])
             ev (session/create-session sessions-dir
                                        (cond-> {:company company
@@ -119,7 +130,8 @@
                                                 :notes notes}
                                          mic-device (assoc :mic-device mic-device)
                                          interviewer-sink (assoc :interviewer-sink interviewer-sink))
-                                       attachments)
+                                       attachments
+                                       story-banks)
             id (:id ev)]
         (when interviewer-sink
           (capture-control/update-loopback! interviewer-sink))

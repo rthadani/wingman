@@ -44,8 +44,8 @@
 (deftest session-create-triggers-capture-test
   (let [calls (atom [])
         created (atom nil)]
-    (with-redefs [session/create-session (fn [dir meta attachments]
-                                           (reset! created [dir meta attachments])
+    (with-redefs [session/create-session (fn [dir meta attachments story-banks]
+                                           (reset! created [dir meta attachments story-banks])
                                            {:id "sess-123"})
                   capture-control/start! (fn [url id & _] (swap! calls conj [url id]))]
       (let [active (atom nil)
@@ -56,7 +56,7 @@
             res (handlers/session-create-handler* req)]
         (is (= 303 (:status res)))
         (is (= "/session/sess-123" (get-in res [:headers "Location"])))
-        (is (= ["x" {:company "Acme" :role "Dev" :topic "Clojure" :notes "notes"} []]
+        (is (= ["x" {:company "Acme" :role "Dev" :topic "Clojure" :notes "notes"} [] []]
                @created))
         (is (= [["http://c:7778" "sess-123"]] @calls))
         (is (= "sess-123" @active))))))
@@ -78,8 +78,8 @@
 
 (deftest session-create-accepts-empty-attachment-map-test
   (let [created (atom nil)]
-    (with-redefs [session/create-session (fn [dir meta attachments]
-                                           (reset! created [dir meta attachments])
+    (with-redefs [session/create-session (fn [dir meta attachments story-banks]
+                                           (reset! created [dir meta attachments story-banks])
                                            {:id "sess-123"})]
       (let [res (handlers/session-create-handler*
                  {:wingman.frontend/sys {:config {:sessions-dir "x"}
@@ -91,8 +91,8 @@
 
 (deftest session-create-accepts-empty-attachment-vector-test
   (let [created (atom nil)]
-    (with-redefs [session/create-session (fn [dir meta attachments]
-                                           (reset! created [dir meta attachments])
+    (with-redefs [session/create-session (fn [dir meta attachments story-banks]
+                                           (reset! created [dir meta attachments story-banks])
                                            {:id "sess-123"})]
       (let [res (handlers/session-create-handler*
                  {:wingman.frontend/sys {:config {:sessions-dir "x"}
@@ -104,8 +104,8 @@
 
 (deftest session-create-mixed-empty-and-real-attachment-test
   (let [created (atom nil)]
-    (with-redefs [session/create-session (fn [dir meta attachments]
-                                           (reset! created [dir meta attachments])
+    (with-redefs [session/create-session (fn [dir meta attachments story-banks]
+                                           (reset! created [dir meta attachments story-banks])
                                            {:id "sess-123"})]
       (let [md-bytes (.getBytes "# hello")
             res (handlers/session-create-handler*
