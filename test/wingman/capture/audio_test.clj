@@ -30,27 +30,28 @@
 
 (deftest step-accumulates-during-speech-test
   (let [b (float-array [0.5 0.25])
-        r (audio/step [] false b 470 10)]
+        r (audio/step [] false b 48000)]
     (is (nil? (:flush r)))
     (is (= 1 (count (:acc r))))
     (is (not (identical? b (first (:acc r)))))))
 
 (deftest step-flushes-on-silence-edge-test
   (let [b (float-array [0.5 0.25])
-        r (audio/step [(aclone b)] true b 470 1)]
+        r (audio/step [(aclone b)] true b 48000)]
     (is (= [0.5 0.25] (:flush r)))
     (is (= [] (:acc r)))))
 
 (deftest step-noop-when-silent-and-empty-test
-  (let [r (audio/step [] true (float-array [0.0]) 470 10)]
+  (let [r (audio/step [] true (float-array [0.0]) 48000)]
     (is (nil? (:flush r)))
     (is (= [] (:acc r)))))
 
 (deftest step-force-flushes-at-cap-test
+  ; cap is in samples; 3 buffers × 2 samples = 6 accumulated, flush at cap=6
   (let [b (float-array [0.5 0.25])
-        r (audio/step (vec (repeat 3 (aclone b))) false b 3 10)]
+        r (audio/step (vec (repeat 3 (aclone b))) false b 6)]
     (is (= [0.5 0.25 0.5 0.25 0.5 0.25] (:flush r)))
-    (is (= 1 (count (:acc r))))))
+    (is (= [] (:acc r)))))
 
 (defn- audio-event [n amp]
   (let [ev (AudioEvent. (TarsosDSPAudioFormat. 16000.0 16 1 true false))]
@@ -60,7 +61,7 @@
 (deftest utterance-processor-state-machine-test
   (let [detector (SilenceDetector. -25.0 true)
         sent (atom [])
-        p (audio/utterance-processor detector (fn [pcm] (swap! sent conj pcm)) 2)]
+        p (audio/utterance-processor detector (fn [pcm] (swap! sent conj pcm)))]
     (is (true? (.process p (audio-event 128 0.9))))
     (is (true? (.process p (audio-event 128 0.9))))
     (is (empty? @sent))

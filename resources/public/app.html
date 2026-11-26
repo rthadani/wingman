@@ -144,11 +144,18 @@ window.renderAssistantMarkdown = function(root){
 <script>
 (function(){
   document.body.addEventListener('htmx:sseMessage', function(e){
-    if (e.detail && e.detail.type === 'clear') {
+    if (!e.detail) return;
+    if (e.detail.type === 'clear') {
       var tc = document.getElementById('transcript-list');
       if (tc) tc.innerHTML = '';
       var ao = document.getElementById('assistant-output');
       if (ao) ao.innerHTML = '';
+    } else if (e.detail.type === 'transcript') {
+      var tl = document.getElementById('transcript-list');
+      if (tl) tl.scrollTop = tl.scrollHeight;
+    } else if (e.detail.type === 'assistant') {
+      var ao = document.getElementById('assistant-output');
+      if (ao) ao.scrollTop = ao.scrollHeight;
     }
   });
 })();

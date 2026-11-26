@@ -27,23 +27,23 @@
         (.putShort bb (short (* 32767.0 v)))))
     (.array bb)))
 
-(def force-flush-buffers 300)
+(def force-flush-samples 16000) ; ~1 second at 16 kHz
 
-(defn step [acc silence? buf cap min-buffers]
-  (cond
-    (and silence? (>= (count acc) min-buffers))
-    {:flush (into [] cat acc) :acc []}
-    silence?
-    {:flush nil :acc acc}
-    (>= (count acc) cap) {:flush (into [] cat acc) :acc [(aclone buf)]}
-    :else {:flush nil :acc (conj acc (aclone buf))}))
+(defn step [acc silence? buf cap]
+  (let [acc-samples (reduce + 0 (map alength acc))]
+    (cond
+      silence? (if (seq acc)
+                 {:flush (into [] cat acc) :acc []}
+                 {:flush nil :acc acc})
+      (>= acc-samples cap) {:flush (into [] cat acc) :acc []}
+      :else {:flush nil :acc (conj acc (aclone buf))})))
 
-(defn utterance-processor [detector send-fn min-buffers]
+(defn utterance-processor [detector send-fn]
   (let [acc (atom [])]
     (reify AudioProcessor
       (process [_ event]
         (let [buf (.getFloatBuffer ^AudioEvent event)
-              {:keys [flush] acc' :acc} (step @acc (.isSilence ^SilenceDetector detector buf) buf force-flush-buffers min-buffers)]
+              {:keys [flush] acc' :acc} (step @acc (.isSilence ^SilenceDetector detector buf) buf force-flush-samples)]
           (when flush
             (send-fn (floats->pcm-s16le flush)))
           (reset! acc acc'))
@@ -180,8 +180,7 @@
 
 (defn dispatcher-for [send-fn {:keys [mixer speaker]}]
   (let [detector (SilenceDetector. (silence-threshold-db) true)
-        min-buffers (if (= :candidate speaker) 10 50)
-        utterance (utterance-processor detector (logged-send-fn speaker send-fn) min-buffers)
+        utterance (utterance-processor detector (logged-send-fn speaker send-fn))
         [dispatcher line] (if-let [[^TargetDataLine line ^AudioFormat fmt] (when mixer (open-mixer-line mixer))]
                             [(let [d (AudioDispatcher. (JVMAudioInputStream. (AudioInputStream. line)) 1024 0)]
                                (.addAudioProcessor d (source-converter fmt [detector utterance]))

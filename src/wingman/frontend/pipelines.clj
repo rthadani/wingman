@@ -13,20 +13,21 @@
 
 (def ^:private history-window 20)
 
+
 (def ^:private last-audio-turn (atom {}))
 
 (declare ensure-chat-pipeline!)
 
 (defn- meaningful-speech?
-  "Returns true when the transcription contains enough real speech to keep.
+  "Returns true when the transcription contains real speech.
    Strips non-speech markers such as [BLANK_AUDIO] or (wind blowing)."
   [text]
   (let [clean (-> text
                   (str/replace #"\[[^\]]*\]" "")
                   (str/replace #"\([^)]*\)" "")
                   str/trim)]
-    (and (>= (count (str/split clean #"\s+")) 3)
-         (>= (count clean) 12))))
+    (and (>= (count clean) 2)
+         (boolean (re-find #"[\p{L}\p{N}]" clean)))))
 
 (defn- paused? [sys kind] (get @(:paused sys) kind false))
 
@@ -73,7 +74,7 @@
             (try
               (let [cfg (:config sys)
                     min-db (:min-audio-dbfs cfg -35.0)
-                    min-bytes 6400]
+                    min-bytes 3200]
                 (if (and (>= (count bytes) min-bytes)
                          (audio-filter/loud-enough? bytes min-db))
                   (when (whisper/whisper-available? (:whisper-model cfg))
@@ -95,12 +96,9 @@
                           (sse/broadcast (:sse-registry sys) session-id "transcript"
                                          (str (renderer/transcript-fragment
                                                {:id (:id ev) :speaker speaker :text t :timestamp (:ts ev)})))
-                          (let [now (System/currentTimeMillis)
-                                last (get @last-audio-turn session-id 0)]
-                            (when (>= (- now last) 6000)
-                              (swap! last-audio-turn assoc session-id now)
-                              (async/offer! (ensure-chat-pipeline! sys session-id)
-                                            {:source :audio :speaker speaker :text t :pre-appended? true})))))))
+                          (async/offer! (ensure-chat-pipeline! sys session-id)
+                                        {:source :audio :speaker speaker :text t
+                                         :pre-appended? true})))))
                   (binding [*out* *err*]
                     (println "audio-drop" speaker "quiet-or-short" level (count bytes) "bytes"))))
               (catch Exception e

@@ -216,7 +216,7 @@
   (is (false? ((var-get #'pipelines/meaningful-speech?) "(wind blowing) (wind blowing) [BLANK_AUDIO]")))
   (is (false? ((var-get #'pipelines/meaningful-speech?) "...")))
   (is (false? ((var-get #'pipelines/meaningful-speech?) "  ")))
-  (is (false? ((var-get #'pipelines/meaningful-speech?) "hi")))
+  (is (true? ((var-get #'pipelines/meaningful-speech?) "hi")))
   (is (true? ((var-get #'pipelines/meaningful-speech?) "hi [silence] hello world")))
   (is (true? ((var-get #'pipelines/meaningful-speech?) "This is a real sentence."))))
 
@@ -249,7 +249,7 @@
       (finally
         (delete-recursively! dir)))))
 
-(deftest audio-pipeline-debounces-second-turn-test
+(deftest audio-pipeline-runs-turn-per-chunk-test
   (let [dir (temp-dir)]
     (try
       (seed-session! dir "sess-debounce")
@@ -268,7 +268,7 @@
                 (is (async/offer! ch {:speaker :candidate :bytes (loud-bytes)})))
               (async/<!! (async/timeout 800))
               (is (= 2 (count (transcript-events dir "sess-debounce"))))
-              (is (= 1 @calls))))
+              (is (= 2 @calls))))
           (finally
             (system/stop-system sys))))
       (finally
