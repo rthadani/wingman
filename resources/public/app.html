@@ -60,7 +60,9 @@ window.renderAssistantMarkdown = function(root){
       <div id="transcript-list" class="flex-1 overflow-y-auto p-4 space-y-3" sse-swap="transcript" hx-swap="beforeend"></div>
     </main>
 
-    <aside id="assistant-panel" class="flex-1 min-h-0 flex flex-col bg-slate-50 border-t border-slate-200" data-panel="assistant">
+    <div id="panel-resizer" class="h-1.5 flex-none cursor-row-resize bg-slate-200 hover:bg-indigo-400 touch-none"></div>
+
+    <aside id="assistant-panel" class="flex-1 min-h-0 flex flex-col bg-slate-50" data-panel="assistant">
       <div class="px-4 py-3 text-sm font-semibold border-b border-slate-200">Assistant</div>
       <div id="assistant-output" class="flex-1 overflow-y-auto p-4" sse-swap="assistant" hx-swap="beforeend"></div>
       <form id="chat-form" class="p-3 border-t border-slate-200 flex gap-2"
@@ -92,6 +94,53 @@ window.renderAssistantMarkdown = function(root){
 
 <script>
 (function(){
+  var handle = document.getElementById('panel-resizer');
+  var panel = document.getElementById('transcript-panel');
+  if (!handle || !panel) return;
+  var KEY = 'wingman.transcriptHeight', MIN = 80, MIN_REST = 160;
+  function clamp(h){ return Math.max(MIN, Math.min(h, panel.parentElement.clientHeight - MIN_REST)); }
+  var saved = parseInt(localStorage.getItem(KEY), 10);
+  if (saved) panel.style.height = clamp(saved) + 'px';
+  handle.addEventListener('pointerdown', function(e){
+    handle.setPointerCapture(e.pointerId);
+    var startY = e.clientY, startH = panel.offsetHeight;
+    function move(ev){ panel.style.height = clamp(startH + ev.clientY - startY) + 'px'; }
+    function up(){
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', up);
+      localStorage.setItem(KEY, panel.offsetHeight);
+    }
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', up);
+  });
+})();
+</script>
+
+<style>#transcript-list [data-utterance] { cursor: pointer; }</style>
+<script>
+(function(){
+  var list = document.getElementById('transcript-list');
+  var output = document.getElementById('assistant-output');
+  if (!list || !output) return;
+  list.addEventListener('click', function(e){
+    var card = e.target.closest('[data-utterance]');
+    if (!card) return;
+    var id = parseInt(card.dataset.utterance, 10);
+    var turns = output.querySelectorAll('.assistant-turn[data-for]');
+    var hit = null;
+    for (var i = 0; i < turns.length; i++) {
+      if (parseInt(turns[i].dataset.for, 10) >= id) { hit = turns[i]; break; }
+    }
+    if (!hit) return;
+    output.scrollTo({ top: hit.offsetTop - output.offsetTop, behavior: 'smooth' });
+    hit.classList.add('ring-2', 'ring-indigo-300');
+    setTimeout(function(){ hit.classList.remove('ring-2', 'ring-indigo-300'); }, 1500);
+  });
+})();
+</script>
+
+<script>
+(function(){
   var output = document.getElementById('assistant-output');
   if (!output) return;
   var timer = null;
@@ -102,6 +151,7 @@ window.renderAssistantMarkdown = function(root){
     }, 50);
   });
   obs.observe(output, { childList: true, subtree: true });
+  window.renderAssistantMarkdown(output);
 })();
 </script>
 

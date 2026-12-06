@@ -97,7 +97,7 @@
                                          (str (renderer/transcript-fragment
                                                {:id (:id ev) :speaker speaker :text t :timestamp (:ts ev)})))
                           (async/offer! (ensure-chat-pipeline! sys session-id)
-                                        {:source :audio :speaker speaker :text t
+                                        {:source :audio :speaker speaker :text t :id (:id ev)
                                          :pre-appended? true})))))
                   (binding [*out* *err*]
                     (println "audio-drop" speaker "quiet-or-short" level (count bytes) "bytes"))))
@@ -113,11 +113,11 @@
                     #(start-audio-consumer! sys session-id (:ch %))))
 
 (defn- append-response!
-  [sys session-id text]
+  [sys session-id text for-id]
   #_{:clj-kondo/ignore [:locking-suspicious-lock]}
   (locking (session-lock sys session-id)
     (session/append-event (get-in sys [:config :sessions-dir]) session-id
-                          {:type :response :text text :ts (str (Instant/now))})))
+                          {:type :response :text text :for for-id :ts (str (Instant/now))})))
 
 (defn- session-history
   [sys session-id]
@@ -144,7 +144,7 @@
   [sys session session-id msg ctx]
   (swap! (:stats sys) assoc :turn-state :thinking)
   (try
-    (let [{:keys [text source speaker pre-appended?]} (if (map? msg) msg {:text msg :source :chat})
+    (let [{:keys [text source speaker pre-appended?] msg-id :id} (if (map? msg) msg {:text msg :source :chat})
           speaker (or speaker (if (= :clipboard source) :interviewer :candidate))
           ev (when-not pre-appended? (append-transcript! sys session-id text speaker))
           line-ch (async/chan (async/dropping-buffer 256))
@@ -164,9 +164,10 @@
                     (async/<!! watcher)))]
       (when-not (or (:skip? result) (:closed? result))
         (let [response-text (str (:text result))]
-          (append-response! sys session-id response-text)
-          (sse/broadcast (:sse-registry sys) session-id "assistant"
-                         (str (renderer/response-fragment response-text true)))))
+          (let [for-id (or msg-id (:id ev))]
+            (append-response! sys session-id response-text for-id)
+            (sse/broadcast (:sse-registry sys) session-id "assistant"
+                           (str (renderer/response-fragment response-text true for-id))))))
       result)
     (finally
       (swap! (:stats sys) assoc :turn-state :idle :last-turn (System/currentTimeMillis)))))

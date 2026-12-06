@@ -66,27 +66,29 @@
     [:p {:class "text-sm text-slate-700"} (:text utterance)]]))
 
 (defn response-fragment
-  [text done?]
-  (h/html
-   (if done?
-     [:div {:class "assistant-turn"}
+  ([text done?] (response-fragment text done? nil))
+  ([text done? for-id]
+   (h/html
+    (if done?
+     [:div {:class "assistant-turn" :data-for (some-> for-id str)}
       [:pre {:class "assistant-raw" :style "display:none"} text]
       [:div {:class "assistant-rendered prose text-sm text-slate-700"}]]
-     [:p {:class "text-sm text-slate-700 leading-relaxed"} text])))
+     [:p {:class "text-sm text-slate-700 leading-relaxed"} text]))))
 
 (defn history-fragment
   [event]
   (case (:type event)
     :transcript
     (h/html
-     [:div {:class "utterance-card max-w-2xl rounded-lg border border-slate-200 shadow-sm p-3"}
+     [:div {:class "utterance-card max-w-2xl rounded-lg border border-slate-200 shadow-sm p-3"
+            :data-utterance (some-> (:id event) str)}
       [:div {:class "flex items-baseline justify-between mb-1"}
        [:span {:class (speaker-class (:speaker event))} (name (:speaker event))]
        [:span {:class "text-xs text-slate-400"} (:ts event)]]
       [:p {:class "text-sm text-slate-700"} (:text event)]])
     :response
     (h/html
-     [:div {:class "assistant-turn"}
+     [:div {:class "assistant-turn" :data-for (some-> (:for event) str)}
       [:pre {:class "assistant-raw" :style "display:none"} (:text event)]
       [:div {:class "assistant-rendered prose text-sm text-slate-700"}]])
     nil))
