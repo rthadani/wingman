@@ -25,6 +25,7 @@ Use these sections in order, compactly:
 
 ## Rules
 
+- No code. No code blocks, no pseudocode, no SQL DDL, no JSON schemas, no REST endpoint signatures in code style. Describe APIs and data models in plain prose or compact tables only.
 - One response, full design. No "shall I continue?", no phase-by-phase drip.
 - Recommend, do not offer menus: "Postgres with a composite index" beats "SQL or NoSQL?"
 - Be concrete about scale numbers and why they drive the choice.
