@@ -230,7 +230,12 @@
                     (when-not @session (reset! session (start-session-or-nil ctx-md)))
                     (when @session
                       (let [r (run-chat-turn sys @session session-id msg ctx)]
-                        (when (or (:timeout? r) (:closed? r))
+                        ;; Past the limit, start fresh. Each prompt already carries the
+                        ;; recent transcript, so only older pi history is dropped.
+                        (when (or (:timeout? r) (:closed? r)
+                                  (> (or (:context-tokens r) 0) (:context-token-limit cfg 150000)))
+                          (binding [*out* *err*]
+                            (println "restarting pi session" session-id "context-tokens" (:context-tokens r)))
                           (agent-loop/close-session! @session)
                           (reset! session nil))))
                     (catch Exception e

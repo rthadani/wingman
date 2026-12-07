@@ -355,6 +355,38 @@
       (finally
         (delete-recursively! dir)))))
 
+(deftest chat-pipeline-restarts-session-past-context-token-limit-test
+  (let [dir (temp-dir)]
+    (try
+      (seed-session! dir "sess-tokens")
+      (let [sys (system/build-system {:sessions-dir dir :context-token-limit 1000})]
+        (try
+          (let [started (atom 0)
+                closed (atom [])
+                run-count (atom 0)]
+            (with-redefs [agent-loop/start-session! (fn [_opts]
+                                                       (swap! started inc)
+                                                       {:context-dir (str "tokens-child-" @started) :conn {}})
+                          agent-loop/close-session! (fn [session]
+                                                       (swap! closed conj (:context-dir session)))
+                          agent-loop/run-turn! (fn [_session _prompt _line-ch]
+                                                  (let [n (swap! run-count inc)]
+                                                    {:text (str "reply " n) :skip? false
+                                                     :context-tokens (if (= 1 n) 500 1500)}))]
+              (let [ch (pipelines/ensure-chat-pipeline! sys "sess-tokens")]
+                (is (async/offer! ch "first"))
+                (is (async/offer! ch "second"))
+                (is (async/offer! ch "third")))
+              (poll-for 5000 #(= 3 (count (response-events dir "sess-tokens"))))
+              (is (= 3 @run-count))
+              ;; under the limit the first session is reused, over it the next turn starts fresh
+              (is (= 2 @started))
+              (is (= ["tokens-child-1"] (filter #(= "tokens-child-1" %) @closed)))))
+          (finally
+            (system/stop-system sys))))
+      (finally
+        (delete-recursively! dir)))))
+
 (deftest ensure-pipeline-idempotent-test
   (let [dir (temp-dir)]
     (try

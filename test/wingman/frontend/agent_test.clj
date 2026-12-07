@@ -48,6 +48,17 @@
     (async/<!! watcher)
     (is (= ["Hello world" "line two"] @lines))))
 
+(deftest run-turn-reports-context-tokens-test
+  (let [out-ch (async/chan 8)
+        line-ch (async/chan (async/dropping-buffer 8))]
+    (with-redefs [agent/send-prompt! (fn [_ _] nil)]
+      (async/put! out-ch {:type "message_end" :message {:role "user" :usage {:totalTokens 1}}})
+      (async/put! out-ch {:type "message_end" :message {:role "assistant" :usage {:totalTokens 1200}}})
+      (async/put! out-ch {:type "message_end" :message {:role "assistant" :usage {:totalTokens 1500}}})
+      (async/put! out-ch {:type "agent_settled"})
+      (is (= {:text "" :context-tokens 1500}
+             (agent/run-turn! {:out-ch out-ch} "prompt" line-ch))))))
+
 (defn- tmp-dir []
   (str (Files/createTempDirectory "agent-test" (make-array java.nio.file.attribute.FileAttribute 0))))
 

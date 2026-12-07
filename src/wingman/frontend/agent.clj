@@ -90,16 +90,17 @@
   [{:keys [out-ch] :as conn} prompt line-ch]
   (send-prompt! conn prompt)
   (let [sb (StringBuilder.)]
-    (loop [carry ""]
-      (let [[ev ch] (async/alts!! [out-ch (async/timeout 90000)])]
+    (loop [carry "" tokens nil]
+      (let [[ev ch] (async/alts!! [out-ch (async/timeout 90000)])
+            result (fn [m] (cond-> (assoc m :text (str sb)) tokens (assoc :context-tokens tokens)))]
         (cond
           (and (nil? ev) (not (identical? ch out-ch)))
           (do (when (seq carry) (async/>!! line-ch carry))
-              {:text (str sb) :timeout? true})
+              (result {:timeout? true}))
 
           (nil? ev)
           (do (when (seq carry) (async/>!! line-ch carry))
-              {:text (str sb) :closed? true})
+              (result {:closed? true}))
 
           :else
           (let [t (:type ev)
@@ -110,11 +111,15 @@
                               (.append sb d)
                               (emit-lines! line-ch carry d))
                             carry))
-                        carry)]
+                        carry)
+                ;; totalTokens of the latest assistant message is the conversation's current context size
+                tokens (or (when (and (= "message_end" t) (= "assistant" (get-in ev [:message :role])))
+                             (get-in ev [:message :usage :totalTokens]))
+                           tokens)]
             (if (= "agent_settled" t)
               (do (when (seq carry) (async/>!! line-ch carry))
-                  {:text (str sb)})
-              (recur carry))))))))
+                  (result {}))
+              (recur carry tokens))))))))
 
 (defn close-session! [{:keys [proc in]}]
   (try (.close ^java.io.Writer in) (catch Exception _))

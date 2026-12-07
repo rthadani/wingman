@@ -21,8 +21,9 @@
 (defn run-turn!
   [session prompt line-ch]
   (tools/clear-skip-marker! (:context-dir session))
-  (let [{:keys [text timeout? closed?]} (agent/run-turn! (:conn session) prompt line-ch)]
-    {:text text :skip? (tools/skip-marked? (:context-dir session)) :timeout? (boolean timeout?) :closed? (boolean closed?)}))
+  (let [{:keys [text timeout? closed? context-tokens]} (agent/run-turn! (:conn session) prompt line-ch)]
+    (cond-> {:text text :skip? (tools/skip-marked? (:context-dir session)) :timeout? (boolean timeout?) :closed? (boolean closed?)}
+      context-tokens (assoc :context-tokens context-tokens))))
 
 (defn close-session!
   [session]

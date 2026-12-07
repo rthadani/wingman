@@ -23,6 +23,7 @@
           :whisper-model (or (env "WHISPER_MODEL") "models/ggml-base.en.bin")
           :min-audio-dbfs (or (parse-double-safe (env "MIN_AUDIO_DBFS")) -38.0)
           :disable-ai (= "true" (env "DISABLE_AI"))
+          :context-token-limit (or (parse-long-safe (env "CONTEXT_TOKEN_LIMIT")) 150000)
           :sessions-dir "data/sessions"
           :tools-dir "tools"
           :archive-dir "data/archive"
