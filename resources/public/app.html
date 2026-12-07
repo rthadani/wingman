@@ -44,14 +44,39 @@ window.renderAssistantMarkdown = function(root){
 <div class="flex flex-1 min-h-0">
 
   <aside id="sessions-sidebar" class="w-[260px] flex-none bg-slate-900 text-slate-200 flex flex-col" data-panel="sessions">
-    <div class="px-4 py-3 text-sm font-semibold tracking-wide text-slate-100 border-b border-slate-700">
-      Sessions
-      <a href="/new" class="float-right text-xs bg-indigo-600 hover:bg-indigo-500 px-2 py-0.5 rounded">+ New</a>
+    <div class="sidebar-header px-4 py-3 text-sm font-semibold tracking-wide text-slate-100 border-b border-slate-700 flex items-center gap-2">
+      <span class="sidebar-hide flex-1">Sessions</span>
+      <a href="/new" class="sidebar-hide text-xs bg-indigo-600 hover:bg-indigo-500 px-2 py-0.5 rounded">+ New</a>
+      <button id="sidebar-toggle" type="button" class="text-slate-400 hover:text-slate-100 px-1">&laquo;</button>
     </div>
-    <nav class="flex-1 overflow-y-auto text-sm">
+    <nav class="sidebar-hide flex-1 overflow-y-auto text-sm">
       <ul id="session-list" hx-get="/sessions" hx-trigger="load" hx-swap="innerHTML"></ul>
     </nav>
   </aside>
+  <style>
+    #sessions-sidebar.collapsed { width: 2.5rem; }
+    #sessions-sidebar.collapsed .sidebar-hide { display: none; }
+    #sessions-sidebar.collapsed .sidebar-header { padding-left: 0; padding-right: 0; justify-content: center; }
+  </style>
+  <script>
+  // Runs inline, before the rest of the page paints, so a collapsed sidebar doesn't flash open on load.
+  (function(){
+    var sb = document.getElementById('sessions-sidebar');
+    var btn = document.getElementById('sidebar-toggle');
+    var KEY = 'wingman.sidebarCollapsed';
+    function apply(collapsed){
+      sb.classList.toggle('collapsed', collapsed);
+      btn.innerHTML = collapsed ? '&raquo;' : '&laquo;';
+      btn.title = collapsed ? 'Expand sessions' : 'Collapse sessions';
+    }
+    apply(localStorage.getItem(KEY) === '1');
+    btn.addEventListener('click', function(){
+      var collapsed = !sb.classList.contains('collapsed');
+      apply(collapsed);
+      localStorage.setItem(KEY, collapsed ? '1' : '0');
+    });
+  })();
+  </script>
 
   <div class="flex-1 min-w-0 flex flex-col">
     <!--CONTEXT_HEADER-->
