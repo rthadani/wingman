@@ -110,6 +110,17 @@
               :attachments [{:name "notes.md" :size 1 :stored "attachments/0.md"}]}
              (:meta (first events)))))))
 
+(deftest delete-utterance-removes-transcript-and-its-responses-test
+  (let [id (:id (session/create-session *dir* {:company "Acme"}))]
+    (session/append-event *dir* id {:type :transcript :speaker :interviewer :text "q1" :ts "t1" :id 1})
+    (session/append-event *dir* id {:type :response :text "a1" :for 1 :ts "t2"})
+    (session/append-event *dir* id {:type :transcript :speaker :interviewer :text "q2" :ts "t3" :id 2})
+    (session/append-event *dir* id {:type :response :text "a2" :for 2 :ts "t4"})
+    (session/delete-utterance! *dir* id 1)
+    (is (= [:session-created :transcript :response]
+           (mapv :type (session/load-session *dir* id))))
+    (is (= ["q2" "a2"] (keep :text (session/load-session *dir* id))))))
+
 (deftest update-session-context-changes-only-role-topic-notes-test
   (let [event (session/create-session *dir*
                                       {:company "Acme" :role "Dev" :topic "Clojure" :notes "notes"}

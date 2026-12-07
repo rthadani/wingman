@@ -56,7 +56,8 @@
   (locking (session-lock sys session-id)
     (let [cfg (:config sys)
           events (session/load-session (:sessions-dir cfg) session-id)
-          n (inc (count (filter #(= :transcript (:type %)) events)))
+          ;; max rather than count so ids stay unique after an utterance is deleted
+          n (inc (reduce max 0 (keep #(when (= :transcript (:type %)) (:id %)) events)))
           ev {:type :transcript :speaker speaker :text text :ts (str (Instant/now)) :id n}]
       (session/append-event (:sessions-dir cfg) session-id ev)
       ev)))
@@ -116,8 +117,13 @@
   [sys session-id text for-id]
   #_{:clj-kondo/ignore [:locking-suspicious-lock]}
   (locking (session-lock sys session-id)
-    (session/append-event (get-in sys [:config :sessions-dir]) session-id
-                          {:type :response :text text :for for-id :ts (str (Instant/now))})))
+    (let [dir (get-in sys [:config :sessions-dir])]
+      ;; the utterance may have been deleted while the reply was generating
+      (when (some #(and (= :transcript (:type %)) (= for-id (:id %)))
+                  (session/load-session dir session-id))
+        (session/append-event dir session-id
+                              {:type :response :text text :for for-id :ts (str (Instant/now))})
+        true))))
 
 (defn- session-history
   [sys session-id]
@@ -165,9 +171,9 @@
       (when-not (or (:skip? result) (:closed? result))
         (let [response-text (str (:text result))]
           (let [for-id (or msg-id (:id ev))]
-            (append-response! sys session-id response-text for-id)
-            (sse/broadcast (:sse-registry sys) session-id "assistant"
-                           (str (renderer/response-fragment response-text true for-id))))))
+            (when (append-response! sys session-id response-text for-id)
+              (sse/broadcast (:sse-registry sys) session-id "assistant"
+                             (str (renderer/response-fragment response-text true for-id)))))))
       result)
     (finally
       (swap! (:stats sys) assoc :turn-state :idle :last-turn (System/currentTimeMillis)))))
@@ -246,6 +252,11 @@
     (async/offer! (:clear entry) :context)
     (binding [*out* *err*]
       (println "context update for session" session-id "without pipeline"))))
+
+(defn delete-utterance!
+  [sys session-id utterance-id]
+  (locking (session-lock sys session-id)
+    (session/delete-utterance! (get-in sys [:config :sessions-dir]) session-id utterance-id)))
 
 (defn clear-session!
   "Resets a session in place: clears its transcript events, closes the active pi

@@ -122,14 +122,27 @@ window.renderAssistantMarkdown = function(root){
   var list = document.getElementById('transcript-list');
   var output = document.getElementById('assistant-output');
   if (!list || !output) return;
+  var sessionId = (window.location.pathname.match(/^\/session\/([^\/]+)/) || [])[1];
   list.addEventListener('click', function(e){
     var card = e.target.closest('[data-utterance]');
     if (!card) return;
     var id = parseInt(card.dataset.utterance, 10);
+    if (e.target.closest('.delete-utterance')) {
+      if (!sessionId || !confirm('Delete this entry and its answer?')) return;
+      fetch('/api/session/' + sessionId + '/utterance/' + id, { method: 'DELETE' }).then(function(r){
+        if (!r.ok) return;
+        card.remove();
+        output.querySelectorAll('.assistant-turn[data-for="' + id + '"]').forEach(function(el){ el.remove(); });
+      });
+      return;
+    }
+    // Exact match first. Otherwise the answer with the smallest id after this
+    // one, since answers are not guaranteed to be in id order in the panel.
     var turns = output.querySelectorAll('.assistant-turn[data-for]');
-    var hit = null;
+    var hit = null, best = Infinity;
     for (var i = 0; i < turns.length; i++) {
-      if (parseInt(turns[i].dataset.for, 10) >= id) { hit = turns[i]; break; }
+      var f = parseInt(turns[i].dataset.for, 10);
+      if (f >= id && f < best) { hit = turns[i]; best = f; }
     }
     if (!hit) return;
     output.scrollTo({ top: hit.offsetTop - output.offsetTop, behavior: 'smooth' });

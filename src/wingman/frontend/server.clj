@@ -26,6 +26,7 @@
    ["/api/session/:id/chat" {:post {:handler handlers/chat-handler}}]
    ["/api/session/:id/clear" {:post {:handler handlers/session-clear-handler}}]
    ["/api/session/:id/context" {:post {:handler handlers/session-context-handler}}]
+   ["/api/session/:id/utterance/:uid" {:delete {:handler handlers/utterance-delete-handler}}]
    ["/api/session/:id/sse" {:get {:handler handlers/sse-handler}}]
    ["/sessions" {:get {:handler handlers/sessions-handler}}]
    ["/session/:id" {:get {:handler handlers/session-handler}}]

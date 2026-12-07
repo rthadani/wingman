@@ -191,20 +191,44 @@
       (finally
         (delete-recursively! dir)))))
 
+(deftest chat-pipeline-drops-reply-for-deleted-utterance-test
+  (let [dir (temp-dir)]
+    (try
+      (seed-session! dir "sess-del")
+      (let [sys (system/build-system {:sessions-dir dir})]
+        (try
+          (with-redefs [agent-loop/start-session! (fn [_opts] {:context-dir "x" :conn {}})
+                        agent-loop/close-session! (fn [_] nil)
+                        agent-loop/run-turn! (fn [_session _prompt _line-ch]
+                                               (pipelines/delete-utterance! sys "sess-del" 1)
+                                               {:text "late reply" :skip? false})]
+            (let [ch (pipelines/ensure-chat-pipeline! sys "sess-del")]
+              (is (async/offer! ch "a question")))
+            (async/<!! (async/timeout 300))
+            (is (empty? (transcript-events dir "sess-del")))
+            (is (empty? (response-events dir "sess-del"))))
+          (finally
+            (system/stop-system sys))))
+      (finally
+        (delete-recursively! dir)))))
+
 (deftest chat-pipeline-audio-pre-appended-runs-turn-without-duplicating-transcript-test
   (let [dir (temp-dir)]
     (try
       (seed-session! dir "sess-audio-pre")
+      (session/append-event dir "sess-audio-pre"
+                            {:type :transcript :speaker :candidate :text "hello there" :ts "t" :id 1})
       (let [sys (system/build-system {:sessions-dir dir})]
         (try
           (with-redefs [agent-loop/start-session! (fn [_opts] {:context-dir "x" :conn {}})
                         agent-loop/close-session! (fn [_] nil)
                         agent-loop/run-turn! (fn [_session _prompt _line-ch] {:text "agent reply" :skip? false})]
             (let [ch (pipelines/ensure-chat-pipeline! sys "sess-audio-pre")]
-              (is (async/offer! ch {:source :audio :speaker :candidate :text "hello there" :pre-appended? true})))
+              (is (async/offer! ch {:source :audio :speaker :candidate :text "hello there" :id 1 :pre-appended? true})))
             (is (pos? (count (poll-for 3000 #(seq (response-events dir "sess-audio-pre"))))))
-            (is (= "agent reply" (:text (first (response-events dir "sess-audio-pre")))))
-            (is (empty? (transcript-events dir "sess-audio-pre"))))
+            (is (= {:text "agent reply" :for 1}
+                   (select-keys (first (response-events dir "sess-audio-pre")) [:text :for])))
+            (is (= 1 (count (transcript-events dir "sess-audio-pre")))))
           (finally
             (system/stop-system sys))))
       (finally

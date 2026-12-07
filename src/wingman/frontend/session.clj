@@ -117,6 +117,16 @@
         created (filterv #(= :session-created (:type %)) events)]
     (write-events! sessions-dir id created)))
 
+(defn delete-utterance!
+  "Removes the transcript event with the given id and any responses generated
+   for it. Callers must hold the per-session lock."
+  [sessions-dir id utterance-id]
+  (let [events (read-events sessions-dir id)]
+    (write-events! sessions-dir id
+                   (into [] (remove #(or (and (= :transcript (:type %)) (= utterance-id (:id %)))
+                                         (and (= :response (:type %)) (= utterance-id (:for %)))))
+                         events))))
+
 (defn update-session-context!
   "Updates the :role, :topic and :notes keys in the :session-created event
    metadata. Company and attachments are preserved. Only keys present in

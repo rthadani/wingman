@@ -184,6 +184,15 @@
             (println "clear failed for session" id ":" (.getMessage e)))
           {:status 500 :body (.getMessage e)})))))
 
+(defn utterance-delete-handler [{:keys [wingman.frontend/sys] :as req}]
+  (let [id (get-in req [:path-params :id])
+        uid (parse-long (get-in req [:path-params :uid] ""))]
+    (cond
+      (not (known-session? sys id)) {:status 404 :body "unknown session"}
+      (nil? uid) {:status 400 :body "invalid utterance id"}
+      :else (do (pipelines/delete-utterance! sys id uid)
+                {:status 200 :body ""}))))
+
 (defn- trim-or-nil [s]
   (let [t (some-> s str str/trim)]
     (when-not (str/blank? t) t)))

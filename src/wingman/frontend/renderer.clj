@@ -55,14 +55,20 @@
        [:div {:class "px-4 py-3 text-sm font-semibold border-b border-slate-200"} "Assistant"]
        [:div {:class "flex-1 overflow-y-auto p-4"}]]]]]))
 
+(def ^:private delete-utterance-button
+  [:button {:type "button"
+            :class "delete-utterance text-xs text-slate-400 hover:text-red-500 ml-2 opacity-0 group-hover:opacity-100"
+            :title "Delete entry and its answer"}
+   "✕"])
+
 (defn transcript-fragment
   [utterance]
   (h/html
-   [:div {:class "utterance-card max-w-2xl rounded-lg border border-slate-200 shadow-sm p-3"
+   [:div {:class "utterance-card group max-w-2xl rounded-lg border border-slate-200 shadow-sm p-3"
           :data-utterance (str (:id utterance))}
     [:div {:class "flex items-baseline justify-between mb-1"}
      [:span {:class (speaker-class (:speaker utterance))} (name (:speaker utterance))]
-     [:span {:class "text-xs text-slate-400"} (:timestamp utterance)]]
+     [:span {:class "text-xs text-slate-400"} (:timestamp utterance) delete-utterance-button]]
     [:p {:class "text-sm text-slate-700"} (:text utterance)]]))
 
 (defn response-fragment
@@ -80,11 +86,11 @@
   (case (:type event)
     :transcript
     (h/html
-     [:div {:class "utterance-card max-w-2xl rounded-lg border border-slate-200 shadow-sm p-3"
+     [:div {:class "utterance-card group max-w-2xl rounded-lg border border-slate-200 shadow-sm p-3"
             :data-utterance (some-> (:id event) str)}
       [:div {:class "flex items-baseline justify-between mb-1"}
        [:span {:class (speaker-class (:speaker event))} (name (:speaker event))]
-       [:span {:class "text-xs text-slate-400"} (:ts event)]]
+       [:span {:class "text-xs text-slate-400"} (:ts event) delete-utterance-button]]
       [:p {:class "text-sm text-slate-700"} (:text event)]])
     :response
     (h/html
