@@ -16,11 +16,11 @@ Use these sections in order, compactly:
 3. **Capacity estimate** — back-of-envelope: users, QPS, storage per year, bandwidth. Show the arithmetic in two or three lines; name the number that drives the design.
 4. **Entities and API** — the core nouns and the 3-5 endpoints that matter.
 5. **Data model** — tables/keys/indexes, one line each. Name the storage choice and why.
-6. **Architecture** — the components and the request path, written as a short flow (client → gateway → service → cache → store), plus the one or two components that carry the design.
+6. **Architecture** — the simplest design that meets the stated assumptions: usually one stateless app service and one primary database, with a cache, queue, or CDN only if the capacity numbers force it. Write it as a short flow (client → service → store) and name the one or two components that carry the design.
 7. **Deep dives** — the 2-3 hardest problems for THIS system, each as: problem → options → choice → trade-off. Include the invariant each choice protects.
 8. **Failure and consistency** — what breaks first, and how it degrades.
 9. **Build plan** — phased: what ships first, what proves it works, what comes later.
-10. **Scaling extension** — answer the follow-up they will ask ("now 10 billion records across 500 stores"): what breaks, what changes, what stays.
+10. **If this scales** — the v1 above is deliberately simple. Say so, then give 3-5 lines in the form: trigger (the number or symptom) → the change (replicas, cache, shard by X, queue, CDN, multi-region) → what it costs. Order by what breaks first. This is where every component you left out of the architecture goes, so the interviewer sees you chose not to add it yet, not that you missed it.
 11. **Risks** — two or three, one line each.
 
 ## Rules
@@ -29,6 +29,7 @@ Use these sections in order, compactly:
 - One response, full design. No "shall I continue?", no phase-by-phase drip.
 - Recommend, do not offer menus: "Postgres with a composite index" beats "SQL or NoSQL?"
 - Be concrete about scale numbers and why they drive the choice.
+- Start with the simplest design that meets the assumptions. Do not put a cache, queue, sharding, microservices, or multi-region in the main architecture unless the capacity estimate requires it. Defer them to "If this scales" with the trigger that would justify each.
 - Prefer boring, proven components; call out over-engineering explicitly.
 - State trade-offs in one line each; never pretend a choice has none.
 - Keep the whole answer tight enough to read aloud in a few minutes.
