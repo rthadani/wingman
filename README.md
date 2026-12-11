@@ -54,6 +54,15 @@ If the capture client has a console, it lists available input devices and prompt
 
 The first device in `CAPTURE_DEVICES` (or the first number you pick in the interactive startup prompt) is you (`candidate`); every device after it is the `interviewer`. Device matching is case-insensitive substring matching.
 
+#### Packaged install (Linux)
+
+```bash
+clj -T:capture-uberjar package           # writes target/wingman-<sha>.zip
+unzip wingman-<sha>.zip && cd wingman-<sha> && ./install.sh
+wingman fetch-model base.en && wingman start
+```
+`install.sh` copies the package to `~/.local/opt/wingman`, links `wingman` into `~/.local/bin`, and runs the audio setup below. It needs only `java`, and snd-aloop loaded. Each user runs `install.sh` (or `wingman setup` for a shared `PREFIX=/opt/wingman` install) once. Per-user settings such as `WHISPER_CPP_DIR`, `WHISPER_MODEL_NAME`, `PI_MODEL` and `PORT` go in `~/.config/wingman/wingman.env`. Sessions and logs are per user under `~/.local/share/wingman`.
+
 #### Linux (PipeWire — verified)
 
 This setup uses two ALSA loopback cards so Wingman can capture both the call audio and your microphone without locking the mic away from the call app. On `snd-aloop`, playback on PCM device 1 (`plughw:X,1`) appears on the paired capture PCM device 0 (`plughw:X,0`). The services therefore use a PipeWire-to-ALSA pipe: `pw-record` from a PipeWire source is piped into `aplay -D plughw:X,1`, and Wingman captures from `plughw:X,0`.
@@ -66,10 +75,15 @@ echo snd-aloop | sudo tee /etc/modules-load.d/snd-aloop.conf
 ```
 `enable=1,1` creates card A (call audio) and card B (mic mirror). Check actual card numbers with `cat /proc/asound/cards` and adjust the service files and capture command below accordingly.
 
-2. Install and start both PipeWire loopback user services:
+2. Install and start both PipeWire loopback user services. Every user who runs wingman does this once from their own desktop login:
 
-   - `wingman-pw-loopback` pipes the call monitor source into card A playback `plughw:3,1`.
-   - `wingman-pw-loopback-mic` pipes your microphone PipeWire source into card B playback `plughw:4,1`.
+```bash
+scripts/setup-user.sh    # detects mic and call sources, installs and starts both units
+```
+`MIC_SOURCE` and `CALL_SINK` override the detected PipeWire nodes. The manual steps below are what it does:
+
+   - `wingman-pw-loopback` pipes the call monitor source into card A (`Loopback`) playback device 1.
+   - `wingman-pw-loopback-mic` pipes your microphone PipeWire source into card B (`Loopback_1`) playback device 1.
 
 ```bash
 mkdir -p ~/.config/systemd/user
@@ -101,11 +115,13 @@ head -1 /proc/asound/card4/pcm1p/sub0/status   # should show state: RUNNING
 WHISPER_MODEL=models/ggml-base.en.bin clj -M:run
 ```
 
-5. Start capture with both devices:
+5. Start capture with both devices. `./run.sh start` does this and looks up the card numbers itself. By hand:
 ```bash
-CAPTURE_DEVICES="plughw:4=candidate,plughw:3=interviewer" clj -M:capture
+CAPTURE_DEVICES="plughw:1,0=candidate,plughw:0,0=interviewer" clj -M:capture
 ```
-`plughw:4` is the mic mirror (card B, `candidate`); `plughw:3` is the call audio mirror (card A, `interviewer`). Adjust card numbers to match `cat /proc/asound/cards`.
+`plughw:1,0` is the mic mirror (card B, `candidate`) and `plughw:0,0` is the call audio mirror (card A, `interviewer`). Card numbers vary, so check `cat /proc/asound/cards`.
+
+Two users cannot run wingman at the same time on the default ports. The second user sets `PORT` and `CAPTURE_PORT`. Only one user's mirror services should run at a time, since both write to the same loopback cards. Log in or switch users with the other user's `./run.sh stop` done first.
 
 > **Note:** The microphone source name (`SOURCE` in `wingman-pw-loopback-mic.service`) can change if the USB device re-enumerates; update the service file and run `systemctl --user daemon-reload restart wingman-pw-loopback-mic` if that happens.
 

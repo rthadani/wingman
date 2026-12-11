@@ -5,8 +5,9 @@ After=pipewire.service wireplumber.service
 [Service]
 Type=simple
 Environment=SOURCE=alsa_output.pci-0000_01_00.1.hdmi-stereo.monitor
-ExecStart=/bin/sh -c "/usr/bin/pw-record --target=${SOURCE} --rate 48000 --channels 2 --format s16 - 2>/dev/null | /usr/bin/aplay -D plughw:3,1 -f S16_LE -r 48000 -c 2"
-Restart=on-failure
+EnvironmentFile=-%h/.config/wingman/loopback.env
+ExecStart=/bin/sh -c "/usr/bin/pw-record --target=${SOURCE} --rate 48000 --channels 2 --format s16 - 2>/dev/null | /usr/bin/aplay -D plughw:CARD=Loopback,DEV=1 -f S16_LE -r 48000 -c 2"
+Restart=always
 RestartSec=3
 
 [Install]
