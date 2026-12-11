@@ -62,50 +62,82 @@
       (session/append-event (:sessions-dir cfg) session-id ev)
       ev)))
 
+(defn- handle-audio!
+  [sys session-id speaker bytes]
+  (try
+    (let [cfg (:config sys)
+          min-db (:min-audio-dbfs cfg -35.0)
+          min-bytes 3200]
+      (if (and (>= (count bytes) min-bytes)
+               (audio-filter/loud-enough? bytes min-db))
+        (when (whisper/whisper-available? (:whisper-model cfg))
+          (let [t (audio-filter/strip-annotations
+                   (str/replace (:text (whisper/transcribe-pcm bytes)) "\n" " "))]
+            (binding [*out* *err*]
+              (println "transcribed" speaker (count t) "chars"))
+            (cond
+              (not (meaningful-speech? t))
+              (binding [*out* *err*]
+                (println "audio-drop" speaker "no-speech" t))
+
+              (audio-filter/hallucinated-text? t)
+              (binding [*out* *err*]
+                (println "audio-drop" speaker "hallucination" t))
+
+              :else
+              (let [ev (append-transcript! sys session-id t speaker)]
+                (sse/broadcast (:sse-registry sys) session-id "transcript"
+                               (str (renderer/transcript-fragment
+                                     {:id (:id ev) :speaker speaker :text t :timestamp (:ts ev)})))
+                (async/offer! (ensure-chat-pipeline! sys session-id)
+                              {:source :audio :speaker speaker :text t :id (:id ev)
+                               :pre-appended? true})))))
+        (binding [*out* *err*]
+          (println "audio-drop" speaker "quiet-or-short" (audio-filter/dbfs bytes) (count bytes) "bytes"))))
+    (catch Exception e
+      (binding [*out* *err*]
+        (println "audio chunk failed:" (.getMessage e))))))
+
+(defn- concat-bytes ^bytes [chunks]
+  (let [bb (java.nio.ByteBuffer/allocate (reduce + 0 (map alength chunks)))]
+    (doseq [^bytes c chunks] (.put bb c))
+    (.array bb)))
+
+;; 16 kHz mono PCM16, kept under whisper's 30 second window
+(def ^:private max-merged-bytes (* 25 32000))
+
 (defn- start-audio-consumer!
+  "Chunks from the capture client are about a second long. Consecutive chunks
+   from one speaker are joined into a single buffer and transcribed together
+   once that speaker has been quiet for :audio-merge-ms, so whisper sees whole
+   sentences."
   [sys session-id ch]
   (async/thread
-    (loop []
-      (when-let [{:keys [speaker bytes]} (async/<!! ch)]
-        (swap! (:stats sys) assoc-in [:last-audio speaker] (System/currentTimeMillis))
-        (let [level (audio-filter/dbfs bytes)]
-          (binding [*out* *err*]
-            (println "audio-chunk rx" speaker (count bytes) level))
-          (when-not (paused? sys :voice)
-            (try
-              (let [cfg (:config sys)
-                    min-db (:min-audio-dbfs cfg -35.0)
-                    min-bytes 3200]
-                (if (and (>= (count bytes) min-bytes)
-                         (audio-filter/loud-enough? bytes min-db))
-                  (when (whisper/whisper-available? (:whisper-model cfg))
-                    (let [t (audio-filter/strip-annotations
-                             (str/replace (:text (whisper/transcribe-pcm bytes)) "\n" " "))]
-                      (binding [*out* *err*]
-                        (println "transcribed" speaker (count t) "chars"))
-                      (cond
-                        (not (meaningful-speech? t))
-                        (binding [*out* *err*]
-                          (println "audio-drop" speaker "no-speech" t))
-
-                        (audio-filter/hallucinated-text? t)
-                        (binding [*out* *err*]
-                          (println "audio-drop" speaker "hallucination" t))
-
-                        :else
-                        (let [ev (append-transcript! sys session-id t speaker)]
-                          (sse/broadcast (:sse-registry sys) session-id "transcript"
-                                         (str (renderer/transcript-fragment
-                                               {:id (:id ev) :speaker speaker :text t :timestamp (:ts ev)})))
-                          (async/offer! (ensure-chat-pipeline! sys session-id)
-                                        {:source :audio :speaker speaker :text t :id (:id ev)
-                                         :pre-appended? true})))))
-                  (binding [*out* *err*]
-                    (println "audio-drop" speaker "quiet-or-short" level (count bytes) "bytes"))))
-              (catch Exception e
-                (binding [*out* *err*]
-                  (println "audio chunk failed:" (.getMessage e)))))))
-        (recur)))))
+    (let [merge-ms (:audio-merge-ms (:config sys) 0)
+          flush! (fn [{:keys [speaker chunks]}]
+                   (when speaker
+                     (handle-audio! sys session-id speaker (concat-bytes chunks))))]
+      (loop [pending nil]
+        (let [[v port] (if pending
+                         (async/alts!! [ch (async/timeout merge-ms)])
+                         [(async/<!! ch) ch])]
+          (cond
+            (and (nil? v) (identical? port ch)) (flush! pending)
+            (nil? v) (do (flush! pending) (recur nil))
+            :else
+            (let [{:keys [speaker bytes]} v]
+              (swap! (:stats sys) assoc-in [:last-audio speaker] (System/currentTimeMillis))
+              (binding [*out* *err*]
+                (println "audio-chunk rx" speaker (count bytes) (audio-filter/dbfs bytes)))
+              (if (paused? sys :voice)
+                (recur pending)
+                (let [same? (= speaker (:speaker pending))
+                      _ (when-not same? (flush! pending))
+                      chunks (conj (if same? (:chunks pending) []) bytes)]
+                  (if (or (zero? merge-ms)
+                          (>= (reduce + 0 (map alength chunks)) max-merged-bytes))
+                    (do (flush! {:speaker speaker :chunks chunks}) (recur nil))
+                    (recur {:speaker speaker :chunks chunks})))))))))))
 
 (defn ensure-audio-pipeline!
   [sys session-id]

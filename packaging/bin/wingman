@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+# Launcher for the packaged wingman. Needs only java on PATH.
+#   wingman start | stop | status | setup | fetch-model [name]
+# Per-user settings go in ~/.config/wingman/wingman.env (shell syntax), for
+# example WHISPER_CPP_DIR, WHISPER_MODEL_NAME, PI_PROVIDER, PI_MODEL, PORT.
+set -uo pipefail
+
+APP="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+DATA="${WINGMAN_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/wingman}"
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}/wingman"
+
+if [ -f "$CONF/wingman.env" ]; then
+  set -a; . "$CONF/wingman.env"; set +a
+fi
+
+export PORT="${PORT:-7777}"
+export CAPTURE_PORT="${CAPTURE_PORT:-7778}"
+export CAPTURE_URL="http://localhost:$CAPTURE_PORT"
+LOG_DIR="${WINGMAN_LOG_DIR:-${XDG_RUNTIME_DIR:-/tmp}}"
+
+port_pid() {
+  ss -ltnp 2>/dev/null | grep ":$1 " | grep -oP 'pid=\K[0-9]+' | head -1
+}
+
+card_index() {
+  sed -n "s/^ *\([0-9]\+\) \[$1 *\].*/\1/p" /proc/asound/cards | head -1
+}
+
+stop_all() {
+  for port in "$PORT" "$CAPTURE_PORT"; do
+    pid=$(port_pid "$port" || true)
+    [ -n "${pid:-}" ] && kill "$pid" 2>/dev/null || true
+  done
+  systemctl --user stop wingman-pw-loopback wingman-pw-loopback-mic 2>/dev/null || true
+}
+
+start_all() {
+  command -v java >/dev/null || { echo "error: java not found on PATH" >&2; exit 1; }
+
+  # Sessions, staged tools and archives are written relative to the working
+  # directory, so run from a per-user directory that links back to the install.
+  mkdir -p "$DATA"
+  ln -sfn "$APP/resources" "$DATA/resources"
+  ln -sf "$APP/AGENT.md" "$DATA/AGENT.md"
+  cd "$DATA" || exit 1
+
+  model_name="${WHISPER_MODEL_NAME:-base.en}"
+  export WHISPER_MODEL="${WHISPER_MODEL_FILE:-$DATA/models/ggml-$model_name.bin}"
+  echo "whisper model: $WHISPER_MODEL"
+  [ -f "$WHISPER_MODEL" ] || echo "warning: model missing, run: wingman fetch-model $model_name" >&2
+
+  export PI_PROVIDER="${PI_PROVIDER:-failover}"
+  export PI_MODEL="${PI_MODEL:-kimi-k2.7-code}"
+  export SILENCE_THRESHOLD_DB="${SILENCE_THRESHOLD_DB:--38}"
+  export MIN_AUDIO_DBFS="${MIN_AUDIO_DBFS:--38}"
+
+  if [ -z "${CAPTURE_DEVICES:-}" ]; then
+    call_card=$(card_index Loopback)
+    mic_card=$(card_index Loopback_1)
+    if [ -n "$call_card" ] && [ -n "$mic_card" ]; then
+      CAPTURE_DEVICES="plughw:$mic_card,0=candidate,plughw:$call_card,0=interviewer"
+    else
+      echo "warning: snd-aloop cards not found, capturing the default mic only" >&2
+      CAPTURE_DEVICES="default=candidate"
+    fi
+  fi
+  export CAPTURE_DEVICES
+  echo "capture devices: $CAPTURE_DEVICES"
+
+  # A CUDA build of whisper.cpp must win over the libggml bundled in the jar.
+  # Use WHISPER_CPP_DIR if set, else the libs shipped in this package.
+  native=""
+  if [ -n "${WHISPER_CPP_DIR:-}" ]; then
+    native="$WHISPER_CPP_DIR/build/src"
+    ggml="$WHISPER_CPP_DIR/build/ggml/src"
+  elif [ -f "$APP/native/libwhisper.so" ]; then
+    native="$APP/native"
+    ggml="$native"
+  fi
+  if [ -n "$native" ]; then
+    [ -f "$native/libwhisper.so" ] || { echo "error: missing $native/libwhisper.so" >&2; exit 1; }
+    cuda_libs=""
+    [ -d /usr/local/cuda/lib64 ] && cuda_libs=":/usr/local/cuda/lib64"
+    export LD_LIBRARY_PATH="$ggml:$native$cuda_libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    export JAVA_TOOL_OPTIONS="-Djna.library.path=$native${JAVA_TOOL_OPTIONS:+ $JAVA_TOOL_OPTIONS}"
+    echo "whisper libs: $native"
+  fi
+
+  systemctl --user start wingman-pw-loopback wingman-pw-loopback-mic 2>/dev/null || \
+    echo "warning: audio mirrors unavailable (run: wingman setup), no audio will be captured" >&2
+
+  stop_all
+  sleep 2
+  for port in "$PORT" "$CAPTURE_PORT"; do
+    if ss -ltn 2>/dev/null | grep -q ":$port "; then
+      echo "error: port $port is in use by another process. Set PORT and CAPTURE_PORT in $CONF/wingman.env." >&2
+      exit 1
+    fi
+  done
+  systemctl --user start wingman-pw-loopback wingman-pw-loopback-mic 2>/dev/null || true
+
+  nohup java -jar "$APP/lib/wingman.jar" > "$LOG_DIR/wingman-capture.log" 2>&1 &
+  nohup java -cp "$APP/lib/wingman.jar" clojure.main -m wingman.frontend.core > "$LOG_DIR/wingman-frontend.log" 2>&1 &
+
+  for _ in $(seq 1 30); do
+    sleep 1
+    up=$(ss -ltn 2>/dev/null | grep -cE ":$PORT |:$CAPTURE_PORT " || true)
+    [ "$up" = "2" ] && break
+  done
+  show_status
+  echo
+  echo "open http://localhost:$PORT then click + New and start talking"
+  echo "logs: $LOG_DIR/wingman-frontend.log  $LOG_DIR/wingman-capture.log"
+}
+
+show_status() {
+  echo "frontend : $(curl -s -o /dev/null -w '%{http_code}' "http://localhost:$PORT/" 2>/dev/null || echo down)"
+  echo "capture  : $(curl -s "http://localhost:$CAPTURE_PORT/status" 2>/dev/null || echo down)"
+}
+
+fetch_model() {
+  name="${1:-base.en}"
+  dest="$DATA/models/ggml-$name.bin"
+  mkdir -p "$DATA/models"
+  if [ -f "$dest" ]; then echo "already present: $dest"; return 0; fi
+  curl -fL --progress-bar -o "$dest.part" "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-$name.bin" \
+    && mv "$dest.part" "$dest" && echo "saved $dest"
+}
+
+case "${1:-start}" in
+  start) start_all ;;
+  stop) stop_all; echo "stopped" ;;
+  status) show_status ;;
+  setup) exec "$APP/scripts/setup-user.sh" ;;
+  fetch-model) fetch_model "${2:-}" ;;
+  *) echo "usage: wingman [start|stop|status|setup|fetch-model [name]]" >&2; exit 2 ;;
+esac

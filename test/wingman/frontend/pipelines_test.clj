@@ -633,3 +633,51 @@
             (system/stop-system sys))))
       (finally
         (delete-recursively! dir)))))
+
+(deftest audio-pipeline-merges-chunks-before-transcribing-test
+  (let [dir (temp-dir)]
+    (try
+      (seed-session! dir "sess-merge")
+      (let [sys (system/build-system {:sessions-dir dir :audio-merge-ms 300})]
+        (try
+          (let [sizes (atom [])]
+            (with-redefs [whisper/whisper-available? (fn [& _] true)
+                          whisper/transcribe-pcm (fn [pcm] (swap! sizes conj (count pcm))
+                                                   {:text "hello world again" :segments []})
+                          agent-loop/start-session! (fn [_opts] {:context-dir "x" :conn {}})
+                          agent-loop/close-session! (fn [_] nil)
+                          agent-loop/run-turn! (fn [_s _p _l] {:text "ok" :skip? false})]
+              (let [ch (pipelines/ensure-audio-pipeline! sys "sess-merge")]
+                (is (async/offer! ch {:speaker :candidate :bytes (loud-bytes)}))
+                (async/<!! (async/timeout 100))
+                (is (async/offer! ch {:speaker :candidate :bytes (loud-bytes)}))
+                (is (poll-for 3000 #(= 1 (count @sizes))))
+                (is (= [12800] @sizes))
+                (is (= 1 (count (transcript-events dir "sess-merge")))))))
+          (finally
+            (system/stop-system sys))))
+      (finally
+        (delete-recursively! dir)))))
+
+(deftest audio-pipeline-flushes-on-speaker-change-test
+  (let [dir (temp-dir)]
+    (try
+      (seed-session! dir "sess-swap")
+      (let [sys (system/build-system {:sessions-dir dir :audio-merge-ms 5000})]
+        (try
+          (let [sizes (atom [])]
+            (with-redefs [whisper/whisper-available? (fn [& _] true)
+                          whisper/transcribe-pcm (fn [pcm] (swap! sizes conj (count pcm))
+                                                   {:text "hello world again" :segments []})
+                          agent-loop/start-session! (fn [_opts] {:context-dir "x" :conn {}})
+                          agent-loop/close-session! (fn [_] nil)
+                          agent-loop/run-turn! (fn [_s _p _l] {:text "ok" :skip? false})]
+              (let [ch (pipelines/ensure-audio-pipeline! sys "sess-swap")]
+                (async/offer! ch {:speaker :candidate :bytes (loud-bytes)})
+                (async/offer! ch {:speaker :interviewer :bytes (loud-bytes)})
+                (is (poll-for 3000 #(= 1 (count @sizes))))
+                (is (= [6400] @sizes)))))
+          (finally
+            (system/stop-system sys))))
+      (finally
+        (delete-recursively! dir)))))
