@@ -34,6 +34,7 @@
     (is (every? #(.canExecute (io/file context-dir "tools" %)) tools/tool-names))
     (is (.exists (io/file context-dir "skills" "system-design-interview" "SKILL.md")))
     (is (.exists (io/file context-dir "skills" "engineering-pilot" "SKILL.md")))
+    (is (.exists (io/file context-dir "skills" "planning-initiative" "SKILL.md")))
     (is (.exists (io/file context-dir "extensions" "web-search.ts")))
     (is (= (slurp (io/file "resources" "extensions" "web-search.ts"))
            (slurp (io/file context-dir "extensions" "web-search.ts"))))

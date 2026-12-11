@@ -141,13 +141,14 @@
 (deftest build-rpc-args-includes-skill-flags-when-skills-exist-test
   (let [dir (tmp-dir)]
     (try
-      (doseq [skill ["system-design-interview" "engineering-pilot"]]
+      (doseq [skill ["system-design-interview" "engineering-pilot" "planning-initiative"]]
         (let [f (io/file dir "skills" skill "SKILL.md")]
           (.mkdirs (.getParentFile f))
           (spit f "// skill")))
       (let [args (agent/build-rpc-args {:context-dir dir})]
         (is (some #(= "--skill" %) args))
         (is (some #(= (str dir "/skills/system-design-interview") %) args))
-        (is (some #(= (str dir "/skills/engineering-pilot") %) args)))
+        (is (some #(= (str dir "/skills/engineering-pilot") %) args))
+        (is (some #(= (str dir "/skills/planning-initiative") %) args)))
       (finally
         (delete-recursively! dir)))))

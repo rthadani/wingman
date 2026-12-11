@@ -26,7 +26,7 @@
 
 (defn build-rpc-args
   [{:keys [provider model name context-dir pi-bin append-system-prompt home]}]
-  (let [skill-dirs ["system-design-interview" "engineering-pilot"]
+  (let [skill-dirs ["system-design-interview" "engineering-pilot" "planning-initiative"]
         skill-flags (mapcat (fn [d]
                               (let [p (io/file context-dir "skills" d "SKILL.md")]
                                 (when (.exists p)

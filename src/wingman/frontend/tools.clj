@@ -5,7 +5,7 @@
   ["web_search"])
 
 (def skill-names
-  ["system-design-interview" "engineering-pilot" "behavioral-interview"])
+  ["system-design-interview" "engineering-pilot" "behavioral-interview" "planning-initiative"])
 
 (defn stage-tools!
   [{:keys [tools-dir]}]
