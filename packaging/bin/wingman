@@ -50,7 +50,7 @@ start_all() {
   [ -f "$WHISPER_MODEL" ] || echo "warning: model missing, run: wingman fetch-model $model_name" >&2
 
   export PI_PROVIDER="${PI_PROVIDER:-failover}"
-  export PI_MODEL="${PI_MODEL:-kimi-k2.7-code}"
+  export PI_MODEL="${PI_MODEL:-MiniMax-M3.1-Flash}"
   export SILENCE_THRESHOLD_DB="${SILENCE_THRESHOLD_DB:--38}"
   export MIN_AUDIO_DBFS="${MIN_AUDIO_DBFS:--38}"
 

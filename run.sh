@@ -45,7 +45,7 @@ esac
 export WHISPER_MODEL="${WHISPER_MODEL_FILE:-$PWD/models/ggml-medium.en.bin}"
 echo "whisper model: $WHISPER_MODEL"
 export PI_PROVIDER="${PI_PROVIDER:-failover}"
-export PI_MODEL="${PI_MODEL:-kimi-k2.7-code}"
+export PI_MODEL="${PI_MODEL:-MiniMax-M3.1-Flash}"
 if [ -z "${CAPTURE_DEVICES:-}" ]; then
   call_card=$(card_index Loopback)
   mic_card=$(card_index Loopback_1)
