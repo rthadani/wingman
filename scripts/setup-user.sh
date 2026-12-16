@@ -28,7 +28,14 @@ mic="${MIC_SOURCE:-$(pactl list short sources | awk '$2 ~ /^alsa_input/ && $2 !~
 [ -n "$mic" ] || die "no microphone source found. Set MIC_SOURCE to a node from: pactl list short sources"
 
 sink="${CALL_SINK:-$(pactl get-default-sink)}"
-case "$sink" in *aloop*) die "default sink is a loopback card. Set CALL_SINK to your real output sink." ;; esac
+case "$sink" in
+  *aloop*)
+    # The loopback card can end up as the default if it loads after login.
+    sink="$(pactl list short sinks | awk '$2 ~ /^alsa_output|^bluez_output/ && $2 !~ /aloop/ {print $2; exit}')"
+    [ -n "$sink" ] || die "default sink is a loopback card and no real output sink was found. Set CALL_SINK to your real output sink."
+    pactl set-default-sink "$sink"
+    ;;
+esac
 call="$sink.monitor"
 
 echo "mic source : $mic"
@@ -45,4 +52,8 @@ sleep 2
 systemctl --user is-active wingman-pw-loopback wingman-pw-loopback-mic >/dev/null ||
   die "a mirror service is not running. See: journalctl --user -u wingman-pw-loopback -u wingman-pw-loopback-mic"
 
-echo "done. Start wingman with ./run.sh start (or ./run-gpu.sh start)."
+if [ -x "$repo/run.sh" ]; then
+  echo "done. Start wingman with ./run.sh start (or ./run-gpu.sh start)."
+else
+  echo "done. Start wingman with: wingman start"
+fi

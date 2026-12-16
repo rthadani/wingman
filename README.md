@@ -151,7 +151,7 @@ Capture and clipboard work, but transcription does not: there is no whisper nati
 Build an uberjar, then use the bundled service definitions:
 
 ```bash
-clj -M:capture-uberjar
+clj -T:capture-uberjar capture-uberjar
 ```
 
 - Linux (systemd, expects `~/.capture-client/capture-client.jar`): `resources/capture-client.service`
