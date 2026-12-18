@@ -71,6 +71,23 @@
      [:span {:class "text-xs text-slate-400"} (:timestamp utterance) delete-utterance-button]]
     [:p {:class "text-sm text-slate-700"} (:text utterance)]]))
 
+(defn draft-fragment
+  "The live text that has not been sent to the assistant yet, one block per
+   speaker. Empty when there is none. min-words is the count at which it is sent."
+  [drafts min-words]
+  (h/html
+   (for [{:keys [speaker text]} drafts
+         :let [n (count (str/split (str/trim text) #"\s+"))]]
+     [:div {:class "draft-block border-l-4 border-amber-400 bg-amber-50 px-4 py-2"}
+      [:div {:class "flex items-center gap-2 text-xs mb-1"}
+       [:span {:class "w-2 h-2 rounded-full bg-amber-500 animate-pulse"}]
+       [:span {:class (speaker-class speaker)} (name speaker)]
+       [:span {:class "text-amber-700 font-semibold uppercase tracking-wide"} "Live, not sent yet"]
+       [:span {:class "flex-1"}]
+       [:span {:class "text-amber-700 font-mono"} (str n " / " min-words " words")]]
+      [:p {:class "text-sm text-slate-800"} text
+       [:span {:class "animate-pulse text-amber-500"} " |"]]])))
+
 (defn response-fragment
   ([text done?] (response-fragment text done? nil))
   ([text done? for-id]

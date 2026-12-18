@@ -61,3 +61,10 @@
     (is (str/includes? out "assistant-raw"))
     (is (str/includes? out "assistant-rendered"))
     (is (str/includes? out "Answer."))))
+
+(deftest draft-fragment-marks-text-as-not-sent-test
+  (let [html (str (renderer/draft-fragment [{:speaker :interviewer :text "Tell me about a hard project"}] 15))]
+    (is (str/includes? html "Live, not sent yet"))
+    (is (str/includes? html "6 / 15 words"))
+    (is (str/includes? html "Tell me about a hard project")))
+  (is (= "" (str (renderer/draft-fragment [] 15)))))

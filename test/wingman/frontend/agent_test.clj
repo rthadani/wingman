@@ -152,3 +152,8 @@
         (is (some #(= (str dir "/skills/planning-initiative") %) args)))
       (finally
         (delete-recursively! dir)))))
+
+(deftest build-cleaner-args-has-no-tools-test
+  (let [args (agent/build-cleaner-args {:provider "failover" :model "m" :system-prompt "p" :home "/nonexistent"})]
+    (is (some #(= "--no-tools" %) args))
+    (is (= "p" (nth args (inc (.indexOf args "--append-system-prompt")))))))

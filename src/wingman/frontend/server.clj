@@ -23,6 +23,7 @@
    ["/api/resume/:kind" {:post {:handler handlers/resume-handler}}]
    ["/api/session/:id" {:delete {:handler handlers/session-delete-handler}}]
    ["/api/session/:id/audio" {:post {:handler handlers/audio-handler}}]
+   ["/api/session/:id/flush" {:post {:handler handlers/flush-handler}}]
    ["/api/session/:id/chat" {:post {:handler handlers/chat-handler}}]
    ["/api/session/:id/clear" {:post {:handler handlers/session-clear-handler}}]
    ["/api/session/:id/context" {:post {:handler handlers/session-context-handler}}]

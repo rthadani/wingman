@@ -152,3 +152,67 @@
         (sentence-repetition? clean)
         (low-unique-ratio? words)
         (denylist-match? clean))))
+
+(defn- trim-seam-overlap
+  "Drops words from the start of b that repeat the end of a, up to four words.
+   Whisper sometimes restates the last word or two when a chunk boundary falls
+   mid-phrase."
+  [a b]
+  (let [aw (str/split (str/trim a) #"\s+")
+        bw (str/split (str/trim b) #"\s+")
+        norm #(remove-punctuation %)]
+    (or (some (fn [k]
+                (when (and (<= k (count aw)) (< k (count bw))
+                           (= (map norm (take-last k aw)) (map norm (take k bw))))
+                  (str/join " " (drop k bw))))
+              (range (min 4 (count aw) (dec (count bw))) 0 -1))
+        b)))
+
+(defn- same-words? [xs ys]
+  (= (map remove-punctuation xs) (map remove-punctuation ys)))
+
+(defn- drop-repeated-phrases
+  "Collapses a phrase of up to four words that is immediately said twice or more,
+   keeping the last copy: \"not updated, not updated\" becomes \"not updated\"."
+  [words]
+  (loop [words (vec words)
+         n 4]
+    (if (zero? n)
+      words
+      (let [i (first (filter #(and (<= (+ % (* 2 n)) (count words))
+                                   (same-words? (subvec words % (+ % n))
+                                                (subvec words (+ % n) (+ % (* 2 n)))))
+                             (range (count words))))]
+        (if i
+          (recur (into (subvec words 0 i) (subvec words (+ i n))) n)
+          (recur words (dec n)))))))
+
+(defn strip-disfluencies
+  "Removes what speech to text leaves of stutters and false starts. A cut-off
+   word such as \"u-\" is dropped, a trailing hyphen on a whole word is removed,
+   and phrases said twice in a row are collapsed to one."
+  [text]
+  (let [words (->> (str/split (str/trim text) #"\s+")
+                   (remove #(re-matches #"\p{L}{1,2}-|-+" %))
+                   (map #(str/replace % #"-+$" "")))]
+    (str/join " " (drop-repeated-phrases words))))
+
+(defn join-fragments
+  "Joins transcript fragments into one cleaned utterance. A fragment that ends in
+   a period or comma but is followed by lowercase text was a mid-sentence cut, so
+   the mark is removed. Repeated words at a seam are dropped and stutters
+   are removed (see strip-disfluencies). Recomputed from the raw fragments each time, so a later
+   fragment can fix how an earlier seam reads."
+  [fragments]
+  (let [frags (->> fragments (map str/trim) (remove str/blank?))
+        joined (reduce (fn [acc b]
+                         (if (nil? acc)
+                           b
+                           (let [b (trim-seam-overlap acc b)
+                                 acc (if (and (re-find #"[.,;:]$" acc)
+                                              (re-find #"^\p{Ll}" b))
+                                       (subs acc 0 (dec (count acc)))
+                                       acc)]
+                             (str acc " " b))))
+                       nil frags)]
+    (strip-disfluencies (or joined ""))))

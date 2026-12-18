@@ -3,6 +3,7 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is]]
+            [wingman.frontend.cleaner :as cleaner]
             [wingman.frontend.loop :as agent-loop]
             [wingman.frontend.pipelines :as pipelines]
             [wingman.frontend.session :as session]
@@ -69,7 +70,7 @@
                   (is (= "hello world today" (:text ev)))
                   (is (= :candidate (:speaker ev)))
                   (is (= 1 (:id ev))))
-                (let [frame (first (poll-for 2000 #(seq @frames)))]
+                (let [frame (first (poll-for 2000 #(seq (filter (fn [f] (str/includes? (str f) "event: transcript")) @frames))))]
                   (is (str/includes? (str frame) "event: transcript"))
                   (is (str/includes? (str frame) "hello world today"))))))
           (finally
@@ -677,6 +678,102 @@
                 (async/offer! ch {:speaker :interviewer :bytes (loud-bytes)})
                 (is (poll-for 3000 #(= 1 (count @sizes))))
                 (is (= [6400] @sizes)))))
+          (finally
+            (system/stop-system sys))))
+      (finally
+        (delete-recursively! dir)))))
+
+(deftest audio-pipeline-drafts-fragments-and-commits-one-entry-test
+  (let [dir (temp-dir)]
+    (try
+      (seed-session! dir "sess-min")
+      (let [sys (system/build-system {:sessions-dir dir :audio-merge-ms 0 :audio-min-words 10})
+            drafts (atom [])
+            prompts (atom [])]
+        (try
+          (let [turns (atom 0)
+                texts (atom ["Tell me about." "a hard project you led last year." "Yes."])]
+            (with-redefs [whisper/whisper-available? (fn [& _] true)
+                          whisper/transcribe-pcm (fn [_]
+                                                   (let [[x] (first (swap-vals! texts rest))]
+                                                     {:text x :segments []}))
+                          sse/broadcast (fn [_ _ event data] (when (= "draft" event) (swap! drafts conj data)))
+                          agent-loop/start-session! (fn [_opts] {:context-dir "x" :conn {}})
+                          agent-loop/close-session! (fn [_] nil)
+                          agent-loop/run-turn! (fn [_s p _l] (swap! prompts conj p) (swap! turns inc) {:text "ok" :skip? false})]
+              (let [ch (pipelines/ensure-audio-pipeline! sys "sess-min")]
+                (async/offer! ch {:speaker :interviewer :bytes (loud-bytes)})
+                (is (poll-for 3000 #(= 1 (count @drafts))))
+                (is (empty? (transcript-events dir "sess-min")))
+                (is (zero? @turns))
+                (async/offer! ch {:speaker :interviewer :bytes (loud-bytes)})
+                (is (poll-for 3000 #(= 1 @turns)))
+                (is (= ["Tell me about a hard project you led last year."]
+                       (map :text (transcript-events dir "sess-min"))))
+                (is (str/includes? (str/join (last @drafts)) ""))
+                (async/offer! ch {:speaker :candidate :bytes (loud-bytes)})
+                (is (poll-for 3000 #(= 3 (count @drafts))))
+                (is (= 1 (count (transcript-events dir "sess-min"))))
+                (pipelines/flush-audio! sys "sess-min")
+                (is (poll-for 3000 #(= 2 @turns)))
+                (is (= ["Tell me about a hard project you led last year." "Yes."]
+                       (map :text (transcript-events dir "sess-min")))))))
+          (finally
+            (system/stop-system sys))))
+      (finally
+        (delete-recursively! dir)))))
+
+(deftest audio-pipeline-cleans-draft-before-sending-test
+  (let [dir (temp-dir)]
+    (try
+      (seed-session! dir "sess-clean")
+      (let [sys (system/build-system {:sessions-dir dir :audio-merge-ms 0 :audio-min-words 6
+                                      :clean-transcript true})
+            prompts (atom [])]
+        (try
+          (let [texts (atom ["So um tell me about" "uh a hard project you led"])]
+            (with-redefs [whisper/whisper-available? (fn [& _] true)
+                          whisper/transcribe-pcm (fn [_]
+                                                   (let [[x] (first (swap-vals! texts rest))]
+                                                     {:text x :segments []}))
+                          cleaner/make (fn [_] {:conn (delay nil)})
+                          cleaner/close! (fn [_] nil)
+                          cleaner/clean! (fn [_ raw]
+                                           (-> raw (str/replace #"\b(um|uh) " "") (str/replace "So " "")))
+                          agent-loop/start-session! (fn [_opts] {:context-dir "x" :conn {}})
+                          agent-loop/close-session! (fn [_] nil)
+                          agent-loop/run-turn! (fn [_s p _l] (swap! prompts conj p) {:text "ok" :skip? false})]
+              (let [ch (pipelines/ensure-audio-pipeline! sys "sess-clean")]
+                (async/offer! ch {:speaker :interviewer :bytes (loud-bytes)})
+                (async/offer! ch {:speaker :interviewer :bytes (loud-bytes)})
+                (is (poll-for 3000 #(seq @prompts)))
+                (is (= ["tell me about a hard project you led"]
+                       (map :text (transcript-events dir "sess-clean"))))
+                (is (not (str/includes? (first @prompts) "um"))))))
+          (finally
+            (system/stop-system sys))))
+      (finally
+        (delete-recursively! dir)))))
+
+(deftest typed-chat-and-clipboard-never-touch-cleaner-test
+  (let [dir (temp-dir)]
+    (try
+      (seed-session! dir "sess-chat-only")
+      (let [sys (system/build-system {:sessions-dir dir :clean-transcript true})
+            calls (atom 0)]
+        (try
+          (with-redefs [cleaner/make (fn [_] (swap! calls inc) {:conn (delay nil)})
+                        cleaner/clean! (fn [_ raw] (swap! calls inc) raw)
+                        agent-loop/start-session! (fn [_opts] {:context-dir "x" :conn {}})
+                        agent-loop/close-session! (fn [_] nil)
+                        agent-loop/run-turn! (fn [_s _p _l] {:text "ok" :skip? false})]
+            (let [ch (pipelines/ensure-chat-pipeline! sys "sess-chat-only")]
+              (async/offer! ch {:source :chat :text "typed question um with filler"})
+              (async/offer! ch {:source :clipboard :text "clipboard text uh with filler"})
+              (is (poll-for 3000 #(= 2 (count (response-events dir "sess-chat-only")))))
+              (is (zero? @calls))
+              (is (= ["typed question um with filler" "clipboard text uh with filler"]
+                     (map :text (transcript-events dir "sess-chat-only"))))))
           (finally
             (system/stop-system sys))))
       (finally

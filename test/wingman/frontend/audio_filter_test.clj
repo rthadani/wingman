@@ -99,3 +99,19 @@
   (is (false? (audio-filter/hallucinated-text? "Thank you.")))
   (is (false? (audio-filter/hallucinated-text? "Hello there, did you hear me?")))
   (is (false? (audio-filter/hallucinated-text? "Walk me through the design of a rate limiter for a public API."))))
+
+(deftest join-fragments-cleans-seams-test
+  (is (= "Tell me about a hard project."
+         (audio-filter/join-fragments ["Tell me about." "a hard project."])))
+  (is (= "What is your approach to scaling?"
+         (audio-filter/join-fragments ["What is your approach" "approach to scaling?"])))
+  (is (= "Why this company? And the role."
+         (audio-filter/join-fragments ["Why this company?" "And the role."])))
+  (is (= "" (audio-filter/join-fragments ["  " ""]))))
+
+(deftest strip-disfluencies-handles-stutters-test
+  (is (= "not updated, people haven't updated"
+         (audio-filter/strip-disfluencies "not updated, not updated, people haven't u- haven't updated")
+         ))
+  (is (= "I was wondering" (audio-filter/strip-disfluencies "I was wondering-")))
+  (is (= "you are from Google" (audio-filter/strip-disfluencies "you are, you are from Google"))))

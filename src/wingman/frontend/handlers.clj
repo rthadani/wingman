@@ -341,6 +341,13 @@
           (async/offer! ch {:speaker :candidate :bytes (.readAllBytes body)}))
         {:status 202 :body "accepted"}))))
 
+(defn flush-handler [{:keys [wingman.frontend/sys] :as req}]
+  (let [id (get-in req [:path-params :id])]
+    (if-not (known-session? sys id)
+      {:status 404 :body "unknown session"}
+      (do (pipelines/flush-audio! sys id)
+          {:status 202 :body "flushed"}))))
+
 (defn chat-handler [{:keys [wingman.frontend/sys] :as req}]
   (let [id (get-in req [:path-params :id])]
     (if-not (known-session? sys id)

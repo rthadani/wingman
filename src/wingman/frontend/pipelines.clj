@@ -4,6 +4,7 @@
             [hiccup2.core :as h]
             [wingman.frontend.agent :as agent]
             [wingman.frontend.audio-filter :as audio-filter]
+            [wingman.frontend.cleaner :as cleaner]
             [wingman.frontend.loop :as agent-loop]
             [wingman.frontend.renderer :as renderer]
             [wingman.frontend.session :as session]
@@ -16,7 +17,7 @@
 
 (def ^:private last-audio-turn (atom {}))
 
-(declare ensure-chat-pipeline!)
+(declare ensure-chat-pipeline! ensure-audio-pipeline!)
 
 (defn- meaningful-speech?
   "Returns true when the transcription contains real speech.
@@ -62,8 +63,64 @@
       (session/append-event (:sessions-dir cfg) session-id ev)
       ev)))
 
+(defn- word-count [text]
+  (count (str/split (str/trim text) #"\s+")))
+
+(def ^:private draft-ids (atom 0))
+
+(defn- draft-text
+  "The draft as shown. Fragments the cleaner has already rewritten are replaced by
+   its text, and newer fragments follow raw until the next pass."
+  [{:keys [frags clean]}]
+  (audio-filter/join-fragments
+   (if clean (cons (:text clean) (drop (:n clean) frags)) frags)))
+
+(defn- fully-clean? [{:keys [frags clean]}]
+  (boolean (and clean (= (:n clean) (count frags)))))
+
+(defn- broadcast-drafts!
+  [sys session-id drafts]
+  (sse/broadcast (:sse-registry sys) session-id "draft"
+                 (str (renderer/draft-fragment
+                       (mapv (fn [[speaker d]] {:speaker speaker :text (draft-text d)}) drafts)
+                       (:audio-min-words (:config sys) 1)))))
+
+(defn- commit-draft!
+  "Moves one speaker's draft into the transcript as a single entry. When the
+   cleaner is on and the draft is not fully cleaned, waits a few seconds for a
+   final pass so the assistant gets cleaned text."
+  [sys session-id drafts speaker cl]
+  (let [d (get @drafts speaker)
+        text (or (when (and cl (not (fully-clean? d)))
+                   (deref (future (cleaner/clean! (:cleaner cl) (draft-text d))) 5000 nil))
+                 (draft-text d))
+        ev (append-transcript! sys session-id text speaker)]
+    (swap! drafts dissoc speaker)
+    (sse/broadcast (:sse-registry sys) session-id "transcript"
+                   (str (renderer/transcript-fragment
+                         {:id (:id ev) :speaker speaker :text text :timestamp (:ts ev)})))
+    (broadcast-drafts! sys session-id @drafts)
+    ev))
+
+(defn- offer-turn!
+  [sys session-id ev]
+  (async/offer! (ensure-chat-pipeline! sys session-id)
+                {:source :audio :speaker (:speaker ev) :text (:text ev) :id (:id ev)
+                 :pre-appended? true}))
+
+(defn- commit-all!
+  [sys session-id drafts cl]
+  (let [evs (mapv #(commit-draft! sys session-id drafts % cl) (keys @drafts))]
+    (when (seq evs)
+      (offer-turn! sys session-id (last evs)))))
+
 (defn- handle-audio!
-  [sys session-id speaker bytes]
+  "Transcribes one buffer and adds it to that speaker's draft, which is shown live
+   and re-cleaned as fragments arrive. The draft only becomes a transcript entry,
+   and reaches the agent, once it has :audio-min-words words or on a flush.
+   drafts is an atom of speaker to {:id :frags :clean}. cl is the cleaner state or
+   nil, and each new fragment asks it for a fresh pass over that speaker's draft."
+  [sys session-id speaker bytes drafts cl]
   (try
     (let [cfg (:config sys)
           min-db (:min-audio-dbfs cfg -35.0)
@@ -85,13 +142,14 @@
                 (println "audio-drop" speaker "hallucination" t))
 
               :else
-              (let [ev (append-transcript! sys session-id t speaker)]
-                (sse/broadcast (:sse-registry sys) session-id "transcript"
-                               (str (renderer/transcript-fragment
-                                     {:id (:id ev) :speaker speaker :text t :timestamp (:ts ev)})))
-                (async/offer! (ensure-chat-pipeline! sys session-id)
-                              {:source :audio :speaker speaker :text t :id (:id ev)
-                               :pre-appended? true})))))
+              (let [id (swap! draft-ids inc)
+                    d (get (swap! drafts update speaker
+                                  #(update (or % {:id id :frags []}) :frags conj t))
+                           speaker)]
+                (broadcast-drafts! sys session-id @drafts)
+                (when cl (async/offer! (:requests cl) speaker))
+                (when (>= (word-count (draft-text d)) (:audio-min-words cfg 1))
+                  (offer-turn! sys session-id (commit-draft! sys session-id drafts speaker cl)))))))
         (binding [*out* *err*]
           (println "audio-drop" speaker "quiet-or-short" (audio-filter/dbfs bytes) (count bytes) "bytes"))))
     (catch Exception e
@@ -106,17 +164,64 @@
 ;; 16 kHz mono PCM16, kept under whisper's 30 second window
 (def ^:private max-merged-bytes (* 25 32000))
 
+(defn flush-audio!
+  "Transcribes any audio still being merged and runs the agent on the transcript."
+  [sys session-id]
+  (async/offer! (ensure-audio-pipeline! sys session-id) {:flush? true}))
+
+(defn- clean-draft!
+  "One cleaner pass over a speaker's current draft. A result is dropped when the
+   draft was committed meanwhile or a later pass already covers more fragments."
+  [sys session-id drafts cl speaker]
+  (when-let [d (get @drafts speaker)]
+    (when-not (fully-clean? d)
+      (let [cnt (count (:frags d))]
+        (when-let [out (cleaner/clean! (:cleaner cl) (draft-text d))]
+          (swap! drafts
+                 (fn [m]
+                   (let [cur (get m speaker)]
+                     (if (and (= (:id d) (:id cur))
+                              (> cnt (get-in cur [:clean :n] 0)))
+                       (assoc-in m [speaker :clean] {:n cnt :text out})
+                       m))))
+          (broadcast-drafts! sys session-id @drafts))))))
+
+(defn- start-cleaner!
+  "Starts the background cleaning loop. Requests are speaker keys. Only the
+   newest few are kept so a slow model never builds a backlog."
+  [sys session-id drafts]
+  (let [cfg (:config sys)
+        cl {:cleaner (cleaner/make {:provider (:provider cfg) :model (:model cfg)
+                                    :pi-bin (:pi-bin cfg)})
+            :requests (async/chan (async/sliding-buffer 4))}]
+    (async/thread
+      (loop []
+        (when-let [speaker (async/<!! (:requests cl))]
+          (try
+            (clean-draft! sys session-id drafts cl speaker)
+            (catch Exception e
+              (binding [*out* *err*]
+                (println "clean pass failed:" (.getMessage e)))))
+          (recur))))
+    cl))
+
 (defn- start-audio-consumer!
   "Chunks from the capture client are about a second long. Consecutive chunks
    from one speaker are joined into a single buffer and transcribed together
    once that speaker has been quiet for :audio-merge-ms, so whisper sees whole
-   sentences."
+   sentences. Each transcribed piece goes into a per-speaker draft that is
+   re-cleaned and shown live. A {:flush? true} message transcribes what is pending,
+   commits every draft and runs the agent."
   [sys session-id ch]
   (async/thread
     (let [merge-ms (:audio-merge-ms (:config sys) 0)
+          drafts (atom (array-map))
+          cl (when (get-in sys [:config :clean-transcript])
+               (start-cleaner! sys session-id drafts))
           flush! (fn [{:keys [speaker chunks]}]
                    (when speaker
-                     (handle-audio! sys session-id speaker (concat-bytes chunks))))]
+                     (handle-audio! sys session-id speaker (concat-bytes chunks) drafts cl)))]
+     (try
       (loop [pending nil]
         (let [[v port] (if pending
                          (async/alts!! [ch (async/timeout merge-ms)])
@@ -124,6 +229,9 @@
           (cond
             (and (nil? v) (identical? port ch)) (flush! pending)
             (nil? v) (do (flush! pending) (recur nil))
+            (:flush? v) (do (flush! pending)
+                            (commit-all! sys session-id drafts cl)
+                            (recur nil))
             :else
             (let [{:keys [speaker bytes]} v]
               (swap! (:stats sys) assoc-in [:last-audio speaker] (System/currentTimeMillis))
@@ -137,7 +245,11 @@
                   (if (or (zero? merge-ms)
                           (>= (reduce + 0 (map alength chunks)) max-merged-bytes))
                     (do (flush! {:speaker speaker :chunks chunks}) (recur nil))
-                    (recur {:speaker speaker :chunks chunks})))))))))))
+                    (recur {:speaker speaker :chunks chunks}))))))))
+      (finally
+        (when cl
+          (async/close! (:requests cl))
+          (cleaner/close! (:cleaner cl))))))))
 
 (defn ensure-audio-pipeline!
   [sys session-id]

@@ -24,6 +24,12 @@
         (last parts))
       s)))
 
+(defn- provider-extension-files [home]
+  (let [home (or home (System/getenv "HOME") (System/getProperty "user.home"))]
+    (when home
+      [(io/file home ".pi" "agent" "npm" "node_modules" "pi-claude-bridge" "src" "index.ts")
+       (io/file home ".pi" "agent" "git" "github.com" "rthadani" "pi-failover" "extensions" "failover.ts")])))
+
 (defn build-rpc-args
   [{:keys [provider model name context-dir pi-bin append-system-prompt home]}]
   (let [skill-dirs ["system-design-interview" "engineering-pilot" "planning-initiative"]
@@ -51,9 +57,21 @@
       (.exists extension-path) (into ["--extension" (str extension-path)])
       true (into skill-flags))))
 
+(defn build-cleaner-args
+  "Arguments for a toolless pi process that only rewrites text."
+  [{:keys [provider model pi-bin home system-prompt]}]
+  (cond-> [(or pi-bin (System/getenv "PI_BIN") "pi") "--mode" "rpc"
+           "--no-extensions" "--no-context-files" "--no-session"]
+    provider (into ["--provider" provider])
+    model (into ["--model" model])
+    true (into ["--no-skills" "--no-prompt-templates" "--no-mcp" "--no-tools"])
+    system-prompt (into ["--append-system-prompt" system-prompt])
+    true (into (mapcat (fn [^File f] (when (.exists f) ["-e" (str f)]))
+                       (provider-extension-files home)))))
+
 (defn start-rpc-session!
   [opts]
-  (let [args (build-rpc-args opts)
+  (let [args (or (:args opts) (build-rpc-args opts))
         pb (ProcessBuilder. args)
         context-dir (:context-dir opts)]
     (.directory pb (File. ^String context-dir))
@@ -85,6 +103,22 @@
   (let [^java.io.Writer w in]
     (.write w (str (json/generate-string {:id (str (random-uuid)) :type "prompt" :message message}) "\n"))
     (.flush w)))
+
+(defn reset-session!
+  "Starts a fresh conversation in the pi process, dropping earlier prompts. Waits
+   for pi to acknowledge, because a prompt sent before the reset finishes is
+   wiped by it. Returns true when acknowledged."
+  [{:keys [in out-ch]}]
+  (let [^java.io.Writer w in]
+    (.write w (str (json/generate-string {:id (str (random-uuid)) :type "new_session"}) "\n"))
+    (.flush w)
+    (loop []
+      (let [[ev ch] (async/alts!! [out-ch (async/timeout 10000)])]
+        (cond
+          (not (identical? ch out-ch)) false
+          (nil? ev) false
+          (and (= "response" (:type ev)) (= "new_session" (:command ev))) true
+          :else (recur))))))
 
 (defn run-turn!
   [{:keys [out-ch] :as conn} prompt line-ch]
