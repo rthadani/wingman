@@ -29,29 +29,50 @@
 
 (def force-flush-samples 16000) ; ~1 second at 16 kHz
 
-(defn step [acc silence? buf cap]
-  (let [acc-samples (reduce + 0 (map alength acc))]
-    (cond
-      silence? (if (seq acc)
-                 {:flush (into [] cat acc) :acc []}
-                 {:flush nil :acc acc})
-      (>= acc-samples cap) {:flush (into [] cat acc) :acc []}
-      :else {:flush nil :acc (conj acc (aclone buf))})))
+;; Audio kept from before speech starts and after it pauses. Cutting at the
+;; detector's edges removes soft consonants and word endings.
+(def pre-roll-samples 4800)   ; 0.3 seconds
+(def hangover-samples 9600)   ; 0.6 seconds
+
+(def idle-state {:acc [] :pre [] :quiet 0 :speaking? false})
+
+(defn- sample-count [bufs]
+  (reduce + 0 (map alength bufs)))
+
+(defn step
+  "Feeds one buffer to the utterance state. Returns {:flush floats-or-nil
+   :state next-state}. Quiet buffers inside speech are kept, and speech ends only
+   after :hangover samples of quiet. A flush at cap keeps the utterance open."
+  [{:keys [acc pre quiet speaking?] :as state} silence? buf cap]
+  (let [buf (aclone ^floats buf)]
+    (if (and silence? (not speaking?))
+      {:flush nil
+       :state (assoc state :pre (loop [pre (conj pre buf)]
+                                  (if (> (sample-count pre) pre-roll-samples)
+                                    (recur (subvec pre 1))
+                                    pre)))}
+      (let [acc (conj (into acc pre) buf)
+            quiet (if silence? (+ quiet (alength buf)) 0)]
+        (cond
+          (>= quiet hangover-samples) {:flush (into [] cat acc) :state idle-state}
+          (>= (sample-count acc) cap) {:flush (into [] cat acc)
+                                       :state {:acc [] :pre [] :quiet quiet :speaking? true}}
+          :else {:flush nil :state {:acc acc :pre [] :quiet quiet :speaking? true}})))))
 
 (defn utterance-processor [detector send-fn]
-  (let [acc (atom [])]
+  (let [state (atom idle-state)]
     (reify AudioProcessor
       (process [_ event]
         (let [buf (.getFloatBuffer ^AudioEvent event)
-              {:keys [flush] acc' :acc} (step @acc (.isSilence ^SilenceDetector detector buf) buf force-flush-samples)]
+              {:keys [flush] state' :state} (step @state (.isSilence ^SilenceDetector detector buf) buf force-flush-samples)]
           (when flush
             (send-fn (floats->pcm-s16le flush)))
-          (reset! acc acc'))
+          (reset! state state'))
         true)
       (processingFinished [_]
-        (when (seq @acc)
-          (send-fn (floats->pcm-s16le (into [] cat @acc)))
-          (reset! acc []))))))
+        (when (seq (:acc @state))
+          (send-fn (floats->pcm-s16le (into [] cat (:acc @state))))
+          (reset! state idle-state))))))
 
 (def ^:private target-format
   (AudioFormat. (float 16000) 16 1 true false))
@@ -112,14 +133,16 @@
                       channels))))
     out))
 
-(defn- resample-to-target [^floats buf source-rate]
+(defn resample-to-target
+  "The resampler must be the same object for every buffer of a stream. It holds
+   back its filter tail, so a new one per buffer loses that audio each time."
+  [^Resampler resampler ^floats buf source-rate]
   (if (== source-rate 16000.0)
     buf
     (let [factor (/ 16000.0 source-rate)
-          estimated (max 1 (int (Math/ceil (* (alength buf) factor))))
-          out (float-array estimated)
-          resampler (Resampler. false 0.1 4.0)
-          result (.process resampler factor buf 0 (alength buf) false out 0 estimated)]
+          room (+ 64 (int (Math/ceil (* (alength buf) factor))))
+          out (float-array room)
+          result (.process resampler factor buf 0 (alength buf) false out 0 room)]
       (Arrays/copyOf out (.outputSamplesGenerated result)))))
 
 (defn- target-event [^floats buf]
@@ -128,12 +151,13 @@
 
 (defn- source-converter [^AudioFormat source-format downstream]
   (let [source-rate (.getSampleRate source-format)
-        source-channels (.getChannels source-format)]
+        source-channels (.getChannels source-format)
+        resampler (Resampler. false 0.1 4.0)]
     (reify AudioProcessor
       (process [_ event]
         (let [buf (.getFloatBuffer ^AudioEvent event)
               mono (if (== 1 source-channels) buf (downmix buf source-channels))
-              resampled (resample-to-target mono source-rate)
+              resampled (resample-to-target resampler mono source-rate)
               new-event (target-event resampled)]
           (doseq [p downstream]
             (.process ^AudioProcessor p new-event))

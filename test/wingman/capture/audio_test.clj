@@ -30,28 +30,34 @@
 
 (deftest step-accumulates-during-speech-test
   (let [b (float-array [0.5 0.25])
-        r (audio/step [] false b 48000)]
+        r (audio/step audio/idle-state false b 48000)]
     (is (nil? (:flush r)))
-    (is (= 1 (count (:acc r))))
-    (is (not (identical? b (first (:acc r)))))))
+    (is (= 1 (count (:acc (:state r)))))
+    (is (not (identical? b (first (:acc (:state r))))))))
 
-(deftest step-flushes-on-silence-edge-test
-  (let [b (float-array [0.5 0.25])
-        r (audio/step [(aclone b)] true b 48000)]
-    (is (= [0.5 0.25] (:flush r)))
-    (is (= [] (:acc r)))))
-
-(deftest step-noop-when-silent-and-empty-test
-  (let [r (audio/step [] true (float-array [0.0]) 48000)]
-    (is (nil? (:flush r)))
-    (is (= [] (:acc r)))))
+(deftest step-keeps-quiet-audio-around-speech-test
+  (let [quiet (float-array 1600 0.01)
+        loud (float-array 1600 0.5)
+        run (fn [state silence? buf] (:state (audio/step state silence? buf 480000)))
+        before (nth (iterate #(run % true quiet) audio/idle-state) 10)
+        speaking (run before false loud)
+        paused (nth (iterate #(run % true quiet) speaking) 5)]
+    (is (= audio/pre-roll-samples (reduce + (map alength (:pre before)))))
+    (is (= (+ audio/pre-roll-samples 1600) (reduce + (map alength (:acc speaking)))))
+    (is (= (+ audio/pre-roll-samples 1600 8000) (reduce + (map alength (:acc paused)))))
+    (let [r (audio/step paused true quiet 480000)]
+      (is (= (+ audio/pre-roll-samples 1600 audio/hangover-samples) (count (:flush r))))
+      (is (= audio/idle-state (:state r))))))
 
 (deftest step-force-flushes-at-cap-test
-  ; cap is in samples; 3 buffers × 2 samples = 6 accumulated, flush at cap=6
+  ; cap is in samples. The buffer that reaches the cap is part of the flush and
+  ; speech stays open, so a soft passage right after the cut is not lost.
   (let [b (float-array [0.5 0.25])
-        r (audio/step (vec (repeat 3 (aclone b))) false b 6)]
+        state (assoc audio/idle-state :acc [b b] :speaking? true)
+        r (audio/step state false b 6)]
     (is (= [0.5 0.25 0.5 0.25 0.5 0.25] (:flush r)))
-    (is (= [] (:acc r)))))
+    (is (= [] (:acc (:state r))))
+    (is (:speaking? (:state r)))))
 
 (defn- audio-event [n amp]
   (let [ev (AudioEvent. (TarsosDSPAudioFormat. 16000.0 16 1 true false))]
@@ -64,10 +70,11 @@
         p (audio/utterance-processor detector (fn [pcm] (swap! sent conj pcm)))]
     (is (true? (.process p (audio-event 128 0.9))))
     (is (true? (.process p (audio-event 128 0.9))))
-    (is (empty? @sent))
     (.process p (audio-event 128 0.0))
+    (is (empty? @sent))
+    (.process p (audio-event audio/hangover-samples 0.0))
     (is (= 1 (count @sent)))
-    (is (= 512 (alength (first @sent))))
+    (is (= (* 2 (+ (* 3 128) audio/hangover-samples)) (alength (first @sent))))
     (.process p (audio-event 128 0.9))
     (.processingFinished p)
     (is (= 2 (count @sent)))
@@ -142,10 +149,16 @@
 
 (deftest resample-to-target-16k-pass-through-test
   (let [buf (float-array (repeat 1024 0.5))
-        out ((var audio/resample-to-target) buf 16000.0)]
+        out (audio/resample-to-target (be.tarsos.dsp.resample.Resampler. false 0.1 4.0) buf 16000.0)]
     (is (identical? buf out))))
 
 (deftest resample-to-target-downsamples-48k-test
   (let [buf (float-array (repeat 4800 0.5))
-        out ((var audio/resample-to-target) buf 48000.0)]
+        out (audio/resample-to-target (be.tarsos.dsp.resample.Resampler. false 0.1 4.0) buf 48000.0)]
     (is (<= 1500 (alength out) 1700))))
+
+(deftest resampling-a-stream-keeps-its-length-test
+  (let [resampler (be.tarsos.dsp.resample.Resampler. false 0.1 4.0)
+        n (reduce + (repeatedly 100 #(count (audio/resample-to-target resampler (float-array 1024 0.5) 48000.0))))]
+    ;; 100 buffers of 1024 at 48 kHz is 34133 samples at 16 kHz, less one filter tail
+    (is (< 34000 n 34140))))
