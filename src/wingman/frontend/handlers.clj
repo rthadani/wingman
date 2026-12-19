@@ -15,31 +15,11 @@
             [wingman.frontend.whisper :as whisper]
             [org.httpkit.server :as http-kit]))
 
-(def ^:private mute-toggle-js
-  "(function(){var b=document.getElementById('mute-toggle');if(!b){return;}var muted=false;b.addEventListener('click',function(){muted=!muted;fetch(muted?'/api/capture/mute':'/api/capture/unmute',{method:'POST'});b.textContent=muted?'Unmute':'Mute';b.classList.toggle('bg-red-600',muted);b.classList.toggle('bg-slate-700',!muted);});})();")
-
-(def ^:private pause-toggle-js
-  "(function(){function setup(kind,paused){var b=document.getElementById('pause-'+kind+'-toggle');if(!b){return;}function paint(){b.textContent=(paused?'Resume ':'Pause ')+kind;b.classList.toggle('bg-amber-600',paused);b.classList.toggle('bg-slate-700',!paused);}b.addEventListener('click',function(){paused=!paused;fetch(paused?'/api/pause/'+kind:'/api/resume/'+kind,{method:'POST'});paint();});paint();}fetch('/api/pause/status').then(function(r){return r.json();}).then(function(s){setup('voice',!!s.voice);setup('text',!!s.text);}).catch(function(){setup('voice',false);setup('text',false);});})();")
-
-(defn- clear-js
-  [id]
-  (str "(function(){var b=document.getElementById('clear-transcript');if(!b){return;}b.addEventListener('click',function(){if(confirm('Clear the transcript for this session?')){fetch('/api/session/" id "/clear',{method:'POST'});}});})();"))
-
-(defn- edit-context-js
-  []
-  "(function(){var b=document.getElementById('edit-context');var p=document.getElementById('context-editor');if(!b||!p){return;}b.addEventListener('click',function(){p.classList.toggle('hidden');});var c=document.getElementById('cancel-context');if(c){c.addEventListener('click',function(){p.classList.add('hidden');});}})();")
-
-(defn- device-select-js []
-  "(function(){fetch('/api/devices').then(function(r){return r.json();}).then(function(d){if(d.mac){var w=document.getElementById('select-interviewer-sink');if(w){var p=w.closest('div.interviewer-sink-wrap');if(p){p.style.display='none';}}}['select-mic-device','select-interviewer-sink'].forEach(function(id){var sel=document.getElementById(id);if(!sel){return;}var items=id==='select-mic-device'?d.inputs:d.outputs;items.forEach(function(dev){var opt=document.createElement('option');opt.value=dev.name;opt.textContent=dev.description||dev.name;sel.appendChild(opt);});var cur=sel.getAttribute('data-current');if(cur){sel.value=cur;}});}).catch(function(){});})();")
-
 (defn- app-html []
   (slurp (io/resource "public/app.html")))
 
 (defn- new-html []
   (slurp (io/resource "public/new.html")))
-
-(defn- inject-scripts [html scripts]
-  (str/replace html "</body>" (str scripts "</body>")))
 
 (defn- known-session?
   [sys id]
@@ -47,15 +27,59 @@
        (re-matches #"[a-zA-Z0-9-]+" id)
        (.exists (io/file (get-in sys [:config :sessions-dir]) (str id ".edn")))))
 
-(defn home-handler [_req]
+(defn- fill
+  "Replaces each <!--KEY--> placeholder of a page template."
+  [template values]
+  (reduce-kv (fn [html k v] (str/replace html (str "<!--" (name k) "-->") (str v)))
+             template
+             values))
+
+(defn- html-response [body]
   {:status 200
    :headers {"Content-Type" "text/html"
              "Cache-Control" "no-store, no-cache, must-revalidate"}
-   :body (-> (app-html)
-             (str/replace "hx-ext=\"sse\" data-sse-url=\"/events\"" "data-sse-url=\"\"")
-             (str/replace "SESSION_ID" "NONE")
-             (str/replace "<!--CONTEXT_EDITOR-->" "")
-             (inject-scripts (str "<script>" mute-toggle-js "</script>" "<script>" pause-toggle-js "</script>")))})
+   :body body})
+
+(defn- fragment-response [status body]
+  {:status status
+   :headers {"Content-Type" "text/html"}
+   :body (str body)})
+
+(defn- devices []
+  {:inputs (into [{:name "default" :description "Default microphone"}]
+                 (audio/list-devices))
+   :outputs (or (capture-control/list-sinks) [])
+   :mac (audio/mac?)})
+
+(def ^:private sidebar-cookie "wingman-sidebar=1")
+
+(defn- app-page [sys req values]
+  (fill (app-html)
+        (merge {:SIDEBAR_CHECKED (when (some-> (get-in req [:headers "cookie"])
+                                               (str/includes? sidebar-cookie))
+                                   " checked")
+                :TRANSCRIPT ""
+                :ASSISTANT ""
+                :CONTEXT_HEADER ""
+                :CONTEXT_EDITOR ""
+                :SSE ""}
+               values)))
+
+(defn home-handler [{:keys [wingman.frontend/sys] :as req}]
+  (html-response
+   (app-page sys req {:CHAT_FORM (renderer/chat-form "NONE")
+                      :CONTROLS (renderer/controls-fragment nil @(:paused sys))})))
+
+(defn stylesheet-handler [_req]
+  {:status 200
+   :headers {"Content-Type" "text/css"
+             "Cache-Control" "no-cache"}
+   :body (slurp (io/resource "public/app.css"))})
+
+(defn sidebar-handler [req]
+  {:status 204
+   :headers {"Set-Cookie" (str sidebar-cookie "; Path=/; SameSite=Lax; Max-Age="
+                               (if (get-in req [:params "collapsed"]) 31536000 0))}})
 
 (defn- normalize-attachments
   "Normalises multipart file parts to a seq of {:filename :bytes} maps.
@@ -104,14 +128,6 @@
             :attachments attachments
             :story-banks story-banks}})))
 
-(defn devices-handler [_req]
-  (let [inputs (into [{:name "default" :description "Default microphone"}]
-                     (audio/list-devices))
-        outputs (or (capture-control/list-sinks) [])]
-    {:status 200
-     :headers {"Content-Type" "application/json"}
-     :body (json/generate-string {:inputs inputs :outputs outputs :mac (audio/mac?)})}))
-
 (defn session-create-handler* [{:keys [wingman.frontend/sys] :as req}]
   (let [params (:params req)
         attachments (normalize-attachments (get params "attachments"))
@@ -148,10 +164,13 @@
    {:store (ba/byte-array-store)}))
 
 (defn new-session-handler [_req]
-  {:status 200
-   :headers {"Content-Type" "text/html"
-             "Cache-Control" "no-store, no-cache, must-revalidate"}
-   :body (new-html)})
+  (let [{:keys [inputs outputs mac]} (devices)
+        page (fill (new-html)
+                   {:MIC_OPTIONS (renderer/device-options inputs "default")
+                    :SINK_OPTIONS (renderer/device-options outputs nil)})]
+    (html-response
+     (cond-> page
+       mac (str/replace #"(?s)<!--SINK_START-->.*<!--SINK_END-->" "")))))
 
 (defn session-delete-handler [{:keys [wingman.frontend/sys] :as req}]
   (let [id (get-in req [:path-params :id])]
@@ -191,7 +210,7 @@
       (not (known-session? sys id)) {:status 404 :body "unknown session"}
       (nil? uid) {:status 400 :body "invalid utterance id"}
       :else (do (pipelines/delete-utterance! sys id uid)
-                {:status 200 :body ""}))))
+                (fragment-response 200 (renderer/turn-delete-fragment uid))))))
 
 (defn- trim-or-nil [s]
   (let [t (some-> s str str/trim)]
@@ -248,18 +267,16 @@
 
 (defn capture-mute-handler [{:keys [wingman.frontend/sys]}]
   (capture-control/mute! (get-in sys [:config :capture-url]))
-  {:status 202 :body "muted"})
+  (fragment-response 202 (renderer/mute-button true)))
 
 (defn capture-unmute-handler [{:keys [wingman.frontend/sys]}]
   (capture-control/unmute! (get-in sys [:config :capture-url]))
-  {:status 202 :body "unmuted"})
+  (fragment-response 202 (renderer/mute-button false)))
 
 (defn- set-paused! [sys kind paused]
-  (case kind
-    "voice" (do (swap! (:paused sys) assoc :voice paused)
-                {:status 202 :body (str (if paused "paused" "resumed") " voice")})
-    "text" (do (swap! (:paused sys) assoc :text paused)
-               {:status 202 :body (str (if paused "paused" "resumed") " text")})
+  (if (#{"voice" "text"} kind)
+    (do (swap! (:paused sys) assoc (keyword kind) paused)
+        (fragment-response 202 (renderer/pause-button kind paused)))
     {:status 400 :body "unknown kind"}))
 
 (defn pause-handler [{:keys [wingman.frontend/sys] :as req}]
@@ -291,29 +308,25 @@
       {:status 404 :body "unknown session"}
       (let [dir (get-in sys [:config :sessions-dir])
             events (session/load-session dir id)
-            transcript-history (apply str (keep renderer/history-fragment (filter #(= :transcript (:type %)) events)))
-            assistant-history (apply str (keep renderer/history-fragment (filter #(= :response (:type %)) events)))
+            history (fn [type]
+                      (apply str (keep #(renderer/history-fragment % id events)
+                                       (filter #(= type (:type %)) events))))
             ctx (session/session-context dir id)]
         (reset! (:active-session sys) id)
         (when-let [sink (:interviewer-sink ctx)]
           (capture-control/update-loopback! sink))
         (capture-control/start! (get-in sys [:config :capture-url]) id
                                 (when-let [mic (:mic-device ctx)] {:mic-device mic}))
-        {:status 200
-         :headers {"Content-Type" "text/html"
-                   "Cache-Control" "no-store, no-cache, must-revalidate"}
-         :body (-> (app-html)
-                   (str/replace "<!--CONTEXT_HEADER-->" (str (renderer/session-header-fragment ctx)))
-                   (str/replace "<!--CONTEXT_EDITOR-->" (str (renderer/context-editor-fragment id ctx)))
-                   (str/replace "data-sse-url=\"/events\"" (str "sse-connect=\"/api/session/" id "/sse\""))
-                   (str/replace "/api/session/SESSION_ID/chat" (str "/api/session/" id "/chat"))
-                   (str/replace "id=\"transcript-list\" class=\"flex-1 overflow-y-auto p-4 space-y-3\" sse-swap=\"transcript\" hx-swap=\"beforeend\"></div>" (str "id=\"transcript-list\" class=\"flex-1 overflow-y-auto p-4 space-y-3\" sse-swap=\"transcript\" hx-swap=\"beforeend\">" transcript-history "</div>"))
-                   (str/replace "<div id=\"assistant-output\" class=\"flex-1 overflow-y-auto p-4\" sse-swap=\"assistant\" hx-swap=\"beforeend\"></div>" (str "<div id=\"assistant-output\" class=\"flex-1 overflow-y-auto p-4\" sse-swap=\"assistant\" hx-swap=\"beforeend\">" assistant-history "</div>"))
-                   (inject-scripts (str "<script>" mute-toggle-js "</script>"
-                                        "<script>" pause-toggle-js "</script>"
-                                        "<script>" (clear-js id) "</script>"
-                                        "<script>" (edit-context-js) "</script>"
-                                        "<script>" (device-select-js) "</script>")))}))))
+        (html-response
+         (app-page sys req
+                   {:SSE (str "hx-ext=\"sse\" sse-connect=\"/api/session/" id "/sse\"")
+                    :CONTEXT_HEADER (renderer/session-header-fragment ctx)
+                    :CONTEXT_EDITOR (renderer/context-editor-fragment id ctx (devices))
+                    :TRANSCRIPT (history :transcript)
+                    :ASSISTANT (history :response)
+                    :CHAT_FORM (renderer/chat-form id)
+                    :CONTROLS (renderer/controls-fragment id @(:paused sys))}))))))
+
 (defn sse-handler [{:keys [wingman.frontend/sys] :as req}]
   (let [id (get-in req [:path-params :id])]
     (if-not (known-session? sys id)
@@ -360,7 +373,7 @@
           {:status 400 :body "expected message"}
           (let [ch (pipelines/ensure-chat-pipeline! sys id)]
             (async/offer! ch {:source :chat :text msg})
-            {:status 202 :body "accepted"}))))))
+            (fragment-response 202 (renderer/chat-form id))))))))
 
 (defn handle-ws-frame [sys session-id message]
   (if (bytes? message)
@@ -392,6 +405,13 @@
              :last_turn (:last-turn stats)
              :turn_state (:turn-state stats)
              :now (System/currentTimeMillis)})}))
+
+(defn status-fragment-handler [{:keys [wingman.frontend/sys]}]
+  (let [stats @(:stats sys)]
+    (fragment-response 200 (renderer/status-fragment
+                            (assoc stats
+                                   :session @(:active-session sys)
+                                   :now (System/currentTimeMillis))))))
 
 (defn ws-handler [{:keys [wingman.frontend/sys] :as req}]
   (let [id (get-in req [:path-params :id])]

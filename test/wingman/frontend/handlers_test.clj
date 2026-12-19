@@ -121,6 +121,7 @@
 
 (deftest new-session-handler-test
   (let [res (handlers/new-session-handler {})]
+    (is (not (str/includes? (:body res) "<script>")))
     (is (= 200 (:status res)))
     (is (clojure.string/includes? (:body res) "Start a new interview session"))
     (is (clojure.string/includes? (:body res) "enctype=\"multipart/form-data\""))))
@@ -263,11 +264,11 @@
     (try
       (let [voice-pause (handlers/pause-handler {:wingman.frontend/sys sys :path-params {:kind "voice"}})]
         (is (= 202 (:status voice-pause)))
-        (is (= "paused voice" (:body voice-pause)))
+        (is (str/includes? (:body voice-pause) "Resume voice"))
         (is (= {:voice true :text false} @(:paused sys))))
       (let [text-pause (handlers/pause-handler {:wingman.frontend/sys sys :path-params {:kind "text"}})]
         (is (= 202 (:status text-pause)))
-        (is (= "paused text" (:body text-pause)))
+        (is (str/includes? (:body text-pause) "Resume text"))
         (is (= {:voice true :text true} @(:paused sys))))
       (let [bogus-pause (handlers/pause-handler {:wingman.frontend/sys sys :path-params {:kind "bogus"}})]
         (is (= 400 (:status bogus-pause)))
@@ -275,11 +276,11 @@
         (is (= {:voice true :text true} @(:paused sys))))
       (let [voice-resume (handlers/resume-handler {:wingman.frontend/sys sys :path-params {:kind "voice"}})]
         (is (= 202 (:status voice-resume)))
-        (is (= "resumed voice" (:body voice-resume)))
+        (is (str/includes? (:body voice-resume) "Pause voice"))
         (is (= {:voice false :text true} @(:paused sys))))
       (let [text-resume (handlers/resume-handler {:wingman.frontend/sys sys :path-params {:kind "text"}})]
         (is (= 202 (:status text-resume)))
-        (is (= "resumed text" (:body text-resume)))
+        (is (str/includes? (:body text-resume) "Pause text"))
         (is (= {:voice false :text false} @(:paused sys))))
       (let [bogus-resume (handlers/resume-handler {:wingman.frontend/sys sys :path-params {:kind "bogus"}})]
         (is (= 400 (:status bogus-resume)))
@@ -348,8 +349,8 @@
             _ (session/append-event dir id {:type :response :text "assistant reply"})
             res @(http/get (str base "/session/" id))
             body (body-str res)
-            transcript-html (section-between body "sse-swap=\"transcript\" hx-swap=\"beforeend\">" "</main>")
-            assistant-html (section-between body "sse-swap=\"assistant\" hx-swap=\"beforeend\">" "<form id=\"chat-form\"")]
+            transcript-html (section-between body "sse-swap=\"transcript\" hx-swap=\"beforeend scroll:bottom\">" "</main>")
+            assistant-html (section-between body "sse-swap=\"assistant\" hx-swap=\"beforeend scroll:bottom\">" "<form ")]
         (is (= 200 (:status res)))
         (is (= 1 (occurrences body "history seed")))
         (is (str/includes? transcript-html "history seed"))

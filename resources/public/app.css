@@ -1,0 +1,16 @@
+#sessions-sidebar:has(#sidebar-collapsed:checked) { width: 2.5rem; }
+#sessions-sidebar:has(#sidebar-collapsed:checked) .sidebar-hide { display: none; }
+#sessions-sidebar:has(#sidebar-collapsed:checked) .sidebar-header { padding-left: 0; padding-right: 0; justify-content: center; }
+.sidebar-toggle::after { content: "\00ab"; }
+.sidebar-toggle:has(:checked)::after { content: "\00bb"; }
+.sidebar-toggle input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.sidebar-toggle:focus-within { outline: 1px solid #94a3b8; }
+
+/* resize needs a non-visible overflow to show its grip */
+#transcript-panel { resize: vertical; overflow: hidden; min-height: 80px; max-height: calc(100% - 160px); border-bottom: 6px solid #e2e8f0; }
+
+#assistant-output { scroll-behavior: smooth; }
+.assistant-turn:has(.answer-anchor:target) { box-shadow: 0 0 0 2px #a5b4fc; }
+
+#context-editor { width: min(42rem, 90vw); max-height: 85vh; overflow: auto; border-radius: 0.5rem; box-shadow: 0 10px 30px rgb(0 0 0 / 0.25); }
+#context-editor::backdrop { background: rgb(15 23 42 / 0.4); }

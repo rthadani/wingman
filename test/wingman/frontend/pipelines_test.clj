@@ -6,6 +6,7 @@
             [wingman.frontend.cleaner :as cleaner]
             [wingman.frontend.loop :as agent-loop]
             [wingman.frontend.pipelines :as pipelines]
+            [wingman.frontend.renderer :as renderer]
             [wingman.frontend.session :as session]
             [wingman.frontend.sse :as sse]
             [wingman.frontend.system :as system]
@@ -148,7 +149,7 @@
                   (is (str/includes? (str f3) "line two"))
                   (is (str/includes? (str f4) "event: assistant"))
                   (is (str/includes? (str f4) "line one&#10;line two"))
-                  (is (str/includes? (str f4) "assistant-raw"))))))
+                  (is (str/includes? (str f4) "assistant-rendered"))))))
           (finally
             (system/stop-system sys))))
       (finally
@@ -567,7 +568,7 @@
             (with-redefs [sse/broadcast (fn [_reg sid evt data]
                                            (swap! broadcasts conj [sid evt data]))]
               (pipelines/clear-session! sys "sess-clear-nopipe")
-              (is (= [["sess-clear-nopipe" "clear" ""]] @broadcasts))
+              (is (= [["sess-clear-nopipe" "clear" (str (renderer/clear-fragment))]] @broadcasts))
               (let [events (session/load-session dir "sess-clear-nopipe")]
                 (is (= 1 (count events)))
                 (is (= :session-created (:type (first events)))))

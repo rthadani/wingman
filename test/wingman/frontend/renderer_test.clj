@@ -47,7 +47,6 @@
 
 (deftest response-fragment-final-test
   (let [out (render (renderer/response-fragment "Noted." true))]
-    (is (str/includes? out "assistant-raw"))
     (is (str/includes? out "assistant-rendered"))
     (is (str/includes? out "Noted."))))
 
@@ -58,7 +57,6 @@
 
 (deftest history-fragment-response-test
   (let [out (render (renderer/history-fragment {:type :response :text "Answer."}))]
-    (is (str/includes? out "assistant-raw"))
     (is (str/includes? out "assistant-rendered"))
     (is (str/includes? out "Answer."))))
 
@@ -68,3 +66,18 @@
     (is (str/includes? html "6 / 15 words"))
     (is (str/includes? html "Tell me about a hard project")))
   (is (= "" (str (renderer/draft-fragment [] 15)))))
+
+(deftest response-markdown-is-rendered-and-safe-test
+  (let [out (str (renderer/response-fragment
+                  "**bold** <script>alert(1)</script> [x](javascript:alert(1))\n\n```mermaid\ngraph TD; A-->B\n```"
+                  true 3 [2 3]))]
+    (is (str/includes? out "<strong>bold</strong>"))
+    (is (not (str/includes? out "<script>")))
+    (is (not (str/includes? out "javascript:")))
+    (is (str/includes? out "<div class=\"mermaid\">graph TD"))
+    (is (str/includes? out "id=\"answer-2\""))))
+
+(deftest covered-ids-test
+  (let [events [{:type :transcript :id 1} {:type :response :for 1}
+                {:type :transcript :id 2} {:type :transcript :id 3} {:type :transcript :id 4}]]
+    (is (= [2 3] (renderer/covered-ids events 3)))))

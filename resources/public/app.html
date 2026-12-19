@@ -3,43 +3,14 @@
 <head>
 <meta charset="utf-8">
 <title>Wingman Interview</title>
-<script src="https://unpkg.com/htmx.org@2.0.11"></script>
-<script src="https://unpkg.com/htmx-ext-sse@2.2.4/sse.js"></script>
+<script src="/vendor/htmx-2.0.11.min.js"></script>
+<script src="/vendor/htmx-ext-sse-2.2.4.js"></script>
 <script src="https://cdn.tailwindcss.com"></script>
-<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
-<script>
-mermaid.initialize({ startOnLoad: false });
-window.renderAssistantMarkdown = function(root){
-  var raws = root.querySelectorAll('pre.assistant-raw:not([data-rendered])');
-  if (!raws.length) return;
-  root.querySelectorAll('.assistant-stream').forEach(function(el){ el.remove(); });
-  raws.forEach(function(el){
-    var target = el.nextElementSibling;
-    if (!target) return;
-    var wrapper = document.createElement('div');
-    wrapper.innerHTML = marked.parse(el.textContent);
-    wrapper.querySelectorAll('pre code.language-mermaid').forEach(function(code){
-      var div = document.createElement('div');
-      div.className = 'mermaid';
-      div.textContent = code.textContent;
-      var pre = code.parentElement;
-      if (pre && pre.tagName === 'PRE') {
-        pre.parentNode.replaceChild(div, pre);
-      } else {
-        code.parentNode.replaceChild(div, code);
-      }
-    });
-    target.innerHTML = DOMPurify.sanitize(wrapper.innerHTML);
-    el.dataset.rendered = "1";
-  });
-  mermaid.run({ nodes: root.querySelectorAll('.assistant-rendered .mermaid') });
-};
-</script>
+<link rel="stylesheet" href="/app.css">
 </head>
 <body class="h-screen flex flex-col bg-slate-100 text-slate-800"
-      hx-ext="sse" data-sse-url="/events">
+      <!--SSE-->>
 
 <div class="flex flex-1 min-h-0">
 
@@ -47,213 +18,44 @@ window.renderAssistantMarkdown = function(root){
     <div class="sidebar-header px-4 py-3 text-sm font-semibold tracking-wide text-slate-100 border-b border-slate-700 flex items-center gap-2">
       <span class="sidebar-hide flex-1">Sessions</span>
       <a href="/new" class="sidebar-hide text-xs bg-indigo-600 hover:bg-indigo-500 px-2 py-0.5 rounded">+ New</a>
-      <button id="sidebar-toggle" type="button" class="text-slate-400 hover:text-slate-100 px-1">&laquo;</button>
+      <label class="sidebar-toggle relative cursor-pointer text-slate-400 hover:text-slate-100 px-1" title="Collapse or expand sessions">
+        <input type="checkbox" id="sidebar-collapsed" name="collapsed" hx-post="/api/ui/sidebar" hx-swap="none"<!--SIDEBAR_CHECKED-->>
+      </label>
     </div>
     <nav class="sidebar-hide flex-1 overflow-y-auto text-sm">
       <ul id="session-list" hx-get="/sessions" hx-trigger="load" hx-swap="innerHTML"></ul>
     </nav>
   </aside>
-  <style>
-    #sessions-sidebar.collapsed { width: 2.5rem; }
-    #sessions-sidebar.collapsed .sidebar-hide { display: none; }
-    #sessions-sidebar.collapsed .sidebar-header { padding-left: 0; padding-right: 0; justify-content: center; }
-  </style>
-  <script>
-  // Runs inline, before the rest of the page paints, so a collapsed sidebar doesn't flash open on load.
-  (function(){
-    var sb = document.getElementById('sessions-sidebar');
-    var btn = document.getElementById('sidebar-toggle');
-    var KEY = 'wingman.sidebarCollapsed';
-    function apply(collapsed){
-      sb.classList.toggle('collapsed', collapsed);
-      btn.innerHTML = collapsed ? '&raquo;' : '&laquo;';
-      btn.title = collapsed ? 'Expand sessions' : 'Collapse sessions';
-    }
-    apply(localStorage.getItem(KEY) === '1');
-    btn.addEventListener('click', function(){
-      var collapsed = !sb.classList.contains('collapsed');
-      apply(collapsed);
-      localStorage.setItem(KEY, collapsed ? '1' : '0');
-    });
-  })();
-  </script>
-
   <div class="flex-1 min-w-0 flex flex-col">
     <!--CONTEXT_HEADER-->
     <main id="transcript-panel" class="h-[30%] min-h-0 flex-none flex flex-col bg-white" data-panel="transcript">
       <div class="px-4 py-3 border-b border-slate-200 text-sm font-semibold">Transcript</div>
-      <div id="transcript-list" class="flex-1 overflow-y-auto p-4 space-y-3" sse-swap="transcript" hx-swap="beforeend"></div>
+      <div id="transcript-list" class="flex-1 overflow-y-auto p-4 space-y-3" sse-swap="transcript" hx-swap="beforeend scroll:bottom"><!--TRANSCRIPT--></div>
       <div id="draft-block" class="flex-none border-t border-slate-200 bg-slate-50" sse-swap="draft" hx-swap="innerHTML"></div>
     </main>
 
-    <div id="panel-resizer" class="h-1.5 flex-none cursor-row-resize bg-slate-200 hover:bg-indigo-400 touch-none"></div>
-
     <aside id="assistant-panel" class="flex-1 min-h-0 flex flex-col bg-slate-50" data-panel="assistant">
       <div class="px-4 py-3 text-sm font-semibold border-b border-slate-200">Assistant</div>
-      <div id="assistant-output" class="flex-1 overflow-y-auto p-4" sse-swap="assistant" hx-swap="beforeend"></div>
-      <form id="chat-form" class="p-3 border-t border-slate-200 flex gap-2"
-            hx-post="/api/session/SESSION_ID/chat" hx-swap="none"
-            hx-on::after-request="this.reset()">
-        <input type="text" name="message" autocomplete="off"
-               class="flex-1 text-sm rounded border-slate-300" placeholder="Type a message…">
-        <button type="submit" class="text-xs bg-indigo-600 text-white px-3 rounded">Send</button>
-      </form>
+      <div id="assistant-output" class="flex-1 overflow-y-auto p-4" sse-swap="assistant" hx-swap="beforeend scroll:bottom"><!--ASSISTANT--></div>
+      <!--CHAT_FORM-->
     </aside>
   </div>
 
 </div>
 
 <footer class="h-12 flex-none bg-slate-900 text-slate-100 flex items-center px-4 gap-3 text-sm">
-  <span id="st-session" class="text-xs text-slate-400 flex items-center gap-1"><span class="st-dot w-2 h-2 rounded-full bg-slate-500"></span><span class="st-label">none</span></span>
-  <span id="st-clip" class="text-xs text-slate-400 flex items-center gap-1"><span class="st-dot w-2 h-2 rounded-full bg-slate-500"></span><span class="st-label">clip —</span></span>
-  <span id="st-mic" class="text-xs text-slate-400 flex items-center gap-1"><span class="st-dot w-2 h-2 rounded-full bg-slate-500"></span><span class="st-label">mic —</span></span>
-  <span id="st-call" class="text-xs text-slate-400 flex items-center gap-1"><span class="st-dot w-2 h-2 rounded-full bg-slate-500"></span><span class="st-label">call —</span></span>
-  <span id="st-assistant" class="text-xs text-slate-400 flex items-center gap-1"><span class="st-dot w-2 h-2 rounded-full bg-slate-500"></span><span class="st-label">assistant idle</span></span>
+  <div class="contents" hx-get="/status" hx-trigger="load, every 1500ms" hx-swap="innerHTML"></div>
   <span class="flex-1"></span>
-  <button id="mute-toggle" class="text-xs bg-slate-700 hover:bg-slate-600 px-2 py-0.5 rounded">Mute</button>
-  <button id="flush-now" class="text-xs bg-emerald-700 hover:bg-emerald-600 px-2 py-0.5 rounded">Flush now</button>
-  <button id="pause-voice-toggle" class="text-xs bg-slate-700 hover:bg-slate-600 px-2 py-0.5 rounded">Pause voice</button>
-  <button id="pause-text-toggle" class="text-xs bg-slate-700 hover:bg-slate-600 px-2 py-0.5 rounded">Pause text</button>
-  <button id="clear-transcript" class="text-xs bg-slate-700 hover:bg-slate-600 px-2 py-0.5 rounded">Clear transcript</button>
-  <button id="edit-context" class="text-xs bg-slate-700 hover:bg-slate-600 px-2 py-0.5 rounded">Edit context</button>
-  <span id="session-timer" class="font-mono">00:00:00</span>
+  <!--CONTROLS-->
 </footer>
-
-<script>
-(function(){
-  var handle = document.getElementById('panel-resizer');
-  var panel = document.getElementById('transcript-panel');
-  if (!handle || !panel) return;
-  var KEY = 'wingman.transcriptHeight', MIN = 80, MIN_REST = 160;
-  function clamp(h){ return Math.max(MIN, Math.min(h, panel.parentElement.clientHeight - MIN_REST)); }
-  var saved = parseInt(localStorage.getItem(KEY), 10);
-  if (saved) panel.style.height = clamp(saved) + 'px';
-  handle.addEventListener('pointerdown', function(e){
-    handle.setPointerCapture(e.pointerId);
-    var startY = e.clientY, startH = panel.offsetHeight;
-    function move(ev){ panel.style.height = clamp(startH + ev.clientY - startY) + 'px'; }
-    function up(){
-      handle.removeEventListener('pointermove', move);
-      handle.removeEventListener('pointerup', up);
-      localStorage.setItem(KEY, panel.offsetHeight);
-    }
-    handle.addEventListener('pointermove', move);
-    handle.addEventListener('pointerup', up);
-  });
-})();
-</script>
-
-<style>#transcript-list [data-utterance] { cursor: pointer; }</style>
-<script>
-(function(){
-  var list = document.getElementById('transcript-list');
-  var output = document.getElementById('assistant-output');
-  if (!list || !output) return;
-  var sessionId = (window.location.pathname.match(/^\/session\/([^\/]+)/) || [])[1];
-  document.getElementById('flush-now').addEventListener('click', function(){
-    if (sessionId) fetch('/api/session/' + sessionId + '/flush', { method: 'POST' });
-  });
-  list.addEventListener('click', function(e){
-    var card = e.target.closest('[data-utterance]');
-    if (!card) return;
-    var id = parseInt(card.dataset.utterance, 10);
-    if (e.target.closest('.delete-utterance')) {
-      if (!sessionId || !confirm('Delete this entry and its answer?')) return;
-      fetch('/api/session/' + sessionId + '/utterance/' + id, { method: 'DELETE' }).then(function(r){
-        if (!r.ok) return;
-        card.remove();
-        output.querySelectorAll('.assistant-turn[data-for="' + id + '"]').forEach(function(el){ el.remove(); });
-      });
-      return;
-    }
-    // Exact match first. Otherwise the answer with the smallest id after this
-    // one, since answers are not guaranteed to be in id order in the panel.
-    var turns = output.querySelectorAll('.assistant-turn[data-for]');
-    var hit = null, best = Infinity;
-    for (var i = 0; i < turns.length; i++) {
-      var f = parseInt(turns[i].dataset.for, 10);
-      if (f >= id && f < best) { hit = turns[i]; best = f; }
-    }
-    if (!hit) return;
-    output.scrollTo({ top: hit.offsetTop - output.offsetTop, behavior: 'smooth' });
-    hit.classList.add('ring-2', 'ring-indigo-300');
-    setTimeout(function(){ hit.classList.remove('ring-2', 'ring-indigo-300'); }, 1500);
-  });
-})();
-</script>
-
-<script>
-(function(){
-  var output = document.getElementById('assistant-output');
-  if (!output) return;
-  var timer = null;
-  var obs = new MutationObserver(function(){
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(function(){
-      window.renderAssistantMarkdown(output);
-    }, 50);
-  });
-  obs.observe(output, { childList: true, subtree: true });
-  window.renderAssistantMarkdown(output);
-})();
-</script>
-
-<script>
-(function(){
-  function ageClass(seconds){ return seconds <= 10 ? 'bg-emerald-500' : seconds <= 30 ? 'bg-amber-500' : 'bg-rose-500'; }
-  function ageText(ts, now){ if (!ts) return '—'; var s = Math.round((now - ts) / 1000); return s + 's ago'; }
-  function set(id, text, cls){
-    var el = document.getElementById(id); if (!el) return;
-    var label = el.querySelector('.st-label'); if (label) label.textContent = text;
-    var dot = el.querySelector('.st-dot'); if (dot) dot.className = 'st-dot w-2 h-2 rounded-full ' + cls;
-  }
-  function update(){
-    fetch('/api/status').then(function(r){ return r.json(); }).then(function(d){
-      var now = d.now || Date.now();
-      var session = d.session || 'none';
-      set('st-session', 'session ' + (session.length > 8 ? session.slice(0,8) : session), session !== 'none' ? 'bg-emerald-500' : 'bg-slate-500');
-      var clip = d.last_clipboard ? Math.round((now - d.last_clipboard)/1000) : null;
-      set('st-clip', 'clip ' + (clip !== null ? clip + 's ago' : '—'), clip !== null ? ageClass(clip) : 'bg-slate-500');
-      var micTs = d.last_audio && d.last_audio.candidate;
-      var mic = micTs ? Math.round((now - micTs)/1000) : null;
-      set('st-mic', 'mic ' + (mic !== null ? mic + 's ago' : '—'), mic !== null ? ageClass(mic) : 'bg-slate-500');
-      var callTs = d.last_audio && d.last_audio.interviewer;
-      var call = callTs ? Math.round((now - callTs)/1000) : null;
-      set('st-call', 'call ' + (call !== null ? call + 's ago' : '—'), call !== null ? ageClass(call) : 'bg-slate-500');
-      var turnAge = d.last_turn ? Math.round((now - d.last_turn)/1000) : null;
-      var assistantText = 'assistant ' + (d.turn_state || 'idle') + (turnAge !== null ? ' ' + turnAge + 's ago' : '');
-      set('st-assistant', assistantText, d.turn_state === 'thinking' ? 'bg-amber-500' : (turnAge !== null ? ageClass(turnAge) : 'bg-slate-500'));
-    }).catch(function(){});
-  }
-  update();
-  setInterval(update, 1500);
-})();
-</script>
 
 <!--CONTEXT_EDITOR-->
 
-<!-- subscribes to the SSE "clear" event so htmx fires htmx:sseMessage for it -->
+<!-- the clear event carries out of band swaps that empty the panels -->
 <div sse-swap="clear" hx-swap="none" hidden></div>
 <script>
-(function(){
-  document.body.addEventListener('htmx:sseMessage', function(e){
-    if (!e.detail) return;
-    if (e.detail.type === 'clear') {
-      var tc = document.getElementById('transcript-list');
-      if (tc) tc.innerHTML = '';
-      var db = document.getElementById('draft-block');
-      if (db) db.innerHTML = '';
-      var ao = document.getElementById('assistant-output');
-      if (ao) ao.innerHTML = '';
-    } else if (e.detail.type === 'transcript') {
-      var tl = document.getElementById('transcript-list');
-      if (tl) tl.scrollTop = tl.scrollHeight;
-    } else if (e.detail.type === 'assistant') {
-      var ao = document.getElementById('assistant-output');
-      if (ao) ao.scrollTop = ao.scrollHeight;
-    }
-  });
-})();
+mermaid.initialize({ startOnLoad: false });
+htmx.onLoad(function(el){ mermaid.run({ nodes: el.querySelectorAll('.mermaid') }); });
 </script>
 </body>
 </html>

@@ -6,6 +6,10 @@
         hiccup/hiccup {:mvn/version "2.0.0-RC4"}
         org.clojure/core.async {:mvn/version "1.7.701"}
         cheshire/cheshire {:mvn/version "5.13.0"}
+        org.commonmark/commonmark {:mvn/version "0.24.0"}
+        org.commonmark/commonmark-ext-autolink {:mvn/version "0.24.0"}
+        org.commonmark/commonmark-ext-gfm-strikethrough {:mvn/version "0.24.0"}
+        org.commonmark/commonmark-ext-gfm-tables {:mvn/version "0.24.0"}
         be.tarsos.dsp/core {:mvn/version "2.5"}
         be.tarsos.dsp/jvm {:mvn/version "2.5"}
         com.phronemophobic/whisper-clj {:mvn/version "1.2"}

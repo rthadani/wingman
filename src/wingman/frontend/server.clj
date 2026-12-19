@@ -13,7 +13,9 @@
   [["/" {:get {:handler handlers/home-handler}}]
    ["/new" {:get {:handler handlers/new-session-handler}}]
    ["/api/session" {:post {:handler handlers/session-create-handler}}]
-   ["/api/devices" {:get {:handler handlers/devices-handler}}]
+   ["/app.css" {:get {:handler handlers/stylesheet-handler}}]
+   ["/status" {:get {:handler handlers/status-fragment-handler}}]
+   ["/api/ui/sidebar" {:post {:handler handlers/sidebar-handler}}]
    ["/api/capture/stop" {:post {:handler handlers/capture-stop-handler}}]
    ["/api/capture/mute" {:post {:handler handlers/capture-mute-handler}}]
    ["/api/capture/unmute" {:post {:handler handlers/capture-unmute-handler}}]
@@ -37,7 +39,9 @@
   (let [rh (params/wrap-params
             (ring/ring-handler
              (ring/router (routes) {:data {:middleware [(sys-middleware sys)]}})
-             (ring/create-default-handler)))]
+             (ring/routes
+              (ring/create-resource-handler {:path "/vendor/" :root "public/vendor"})
+              (ring/create-default-handler))))]
     (fn
       ([req] (rh req))
       ([req respond raise]

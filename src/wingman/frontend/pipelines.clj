@@ -98,7 +98,8 @@
     (swap! drafts dissoc speaker)
     (sse/broadcast (:sse-registry sys) session-id "transcript"
                    (str (renderer/transcript-fragment
-                         {:id (:id ev) :speaker speaker :text text :timestamp (:ts ev)})))
+                         {:session-id session-id :id (:id ev) :speaker speaker :text text
+                          :timestamp (:ts ev)})))
     (broadcast-drafts! sys session-id @drafts)
     ev))
 
@@ -307,7 +308,8 @@
                   (when-not pre-appended?
                     (sse/broadcast (:sse-registry sys) session-id "transcript"
                                    (str (renderer/transcript-fragment
-                                         {:id (:id ev) :speaker speaker :text text :timestamp (:ts ev)}))))
+                                         {:session-id session-id :id (:id ev) :speaker speaker :text text
+                                          :timestamp (:ts ev)}))))
                   (agent-loop/run-turn! session (chat-prompt sys session-id ctx) line-ch)
                   (finally
                     (async/close! line-ch)
@@ -317,7 +319,12 @@
           (let [for-id (or msg-id (:id ev))]
             (when (append-response! sys session-id response-text for-id)
               (sse/broadcast (:sse-registry sys) session-id "assistant"
-                             (str (renderer/response-fragment response-text true for-id)))))))
+                             (str (renderer/response-fragment
+                                   response-text true for-id
+                                   (renderer/covered-ids
+                                    (session/load-session (get-in sys [:config :sessions-dir]) session-id)
+                                    for-id))
+                                  (renderer/stream-done-fragment)))))))
       result)
     (finally
       (swap! (:stats sys) assoc :turn-state :idle :last-turn (System/currentTimeMillis)))))
@@ -360,7 +367,7 @@
                     (loop [] (when (async/poll! ch) (recur)))
                     (locking (session-lock sys session-id)
                       (session/clear-transcript! sessions-dir session-id))
-                    (sse/broadcast (:sse-registry sys) session-id "clear" "")
+                    (sse/broadcast (:sse-registry sys) session-id "clear" (str (renderer/clear-fragment)))
                     (recur ctx ctx-md))
                   ;; :context - refresh context without clearing transcript
                   (let [fresh-ctx (session/session-context sessions-dir session-id)
@@ -422,7 +429,7 @@
       (binding [*out* *err*]
         (println "clearing session" session-id "without pipeline"))
       (session/clear-transcript! (get-in sys [:config :sessions-dir]) session-id)
-      (sse/broadcast (:sse-registry sys) session-id "clear" ""))))
+      (sse/broadcast (:sse-registry sys) session-id "clear" (str (renderer/clear-fragment))))))
 
 (defn ensure-chat-pipeline!
   [sys session-id]
